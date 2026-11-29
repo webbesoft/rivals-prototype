@@ -3,7 +3,7 @@
 import hashlib
 import json
 from collections import Counter, defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from ..calibrated_component_forecast import (
@@ -11,7 +11,7 @@ from ..calibrated_component_forecast import (
     load_parameters,
     shadow_fingerprint,
 )
-from . import team_goals, lineups, set_pieces, scoring
+from . import team_goals, lineups, set_pieces, scoring, markets
 from ..historical_forecast_features import usable_history
 from ..player_forecast import PlayerForecast, number
 
@@ -40,7 +40,16 @@ def timestamp(value):
 
 def fingerprint(parameters):
     digest = hashlib.sha256(shadow_fingerprint(parameters["v12"]).encode())
-    for path in sorted(ROOT.glob("*.py")):
+    dependencies = [
+        "forecast_evaluation.py",
+        "forecast_diagnostics.py",
+        "forecast_ridge.py",
+        "xi_benchmark.py",
+    ]
+    for path in [
+        *sorted(ROOT.glob("*.py")),
+        *(ROOT.parent / name for name in dependencies),
+    ]:
         digest.update(path.read_bytes())
     digest.update(json.dumps(parameters, sort_keys=True, allow_nan=False).encode())
     return digest.hexdigest()
@@ -64,8 +73,14 @@ def freeze(frame, observations=()):
     for pid, rows in frame.get("histories", {}).items():
         completed = {}
         for row in usable_history(rows):
-            fid = int(row["fixture"])
-            if timestamp(row["kickoff_time"]) >= at:
+            try:
+                fid = int(row["fixture"])
+                kickoff = timestamp(row["kickoff_time"])
+            except (ValueError, KeyError, TypeError, AttributeError):
+                continue
+            if kickoff >= at or (
+                fid not in fixtures and kickoff + timedelta(hours=3) >= at
+            ):
                 continue
             if fid in fixtures and not fixtures[fid].get("finished"):
                 continue
@@ -89,9 +104,12 @@ def freeze(frame, observations=()):
         teams=frame.get("teams", []),
         histories=history,
         parameters=parameters(),
+        changed_takers=frame.get("changed_takers", []),
         observations=[o for o in observations if timestamp(o["observed_at"]) <= at],
         provenance=frame.get("provenance", "reconstruction"),
     )
+    if "reference_forecasts" in frame:
+        result["reference_forecasts"] = frame["reference_forecasts"]
     result["coverage"] = {
         str(team): {
             "listed": len(ids),
@@ -107,12 +125,6 @@ def by_club(players):
     for p in players:
         clubs[p["team"]].append(p["id"])
     return clubs
-
-
-def weights(position, year):
-    return (10 if year >= 2024 else 6, 6, 5, 4)[position - 1], (4, 4, 1, 0)[
-        position - 1
-    ]
 
 
 class FixtureReference(CalibratedComponentForecast):
@@ -133,6 +145,7 @@ def predict(frame):
     events = lineups.player_events(frame)
     fit = scoring.train(frame, player_map)
     previous = defaultdict(list)
+    news_previous = defaultdict(list)
     observed = set_pieces.splits(frame, events, player_map)
     assist = set_pieces.assist_factors(frame, player_map)
     model = FixtureReference(
@@ -165,7 +178,7 @@ def predict(frame):
                     p = model.players[pid]
                     details = model.components(pid, week)
                     m, c = details["minutes"], details["components"]
-                    goal, cs = weights(p["element_type"], model.season_year)
+                    goal, cs = team_goals.weights(p["element_type"], model.season_year)
                     rows[str(pid)] = dict(
                         points=details["points"],
                         start=m["start"],
@@ -192,7 +205,15 @@ def predict(frame):
                     frame, f, rows, player_map, means
                 )
                 leg["models"][name] = changed
-                leg["teams"][name] = {"goals": means, "unassigned": reserve}
+                leg["teams"][name] = {
+                    "goals": means,
+                    "unassigned": reserve,
+                    "source": (
+                        "fdr-fallback"
+                        if method == "xg" and not features[0][2]
+                        else method
+                    ),
+                }
             selected = team_goals.STAGES[frame["parameters"]["team"]["selected"]]
             means = leg["teams"][selected]["goals"]
             lineup, env = lineups.adjust(
@@ -209,6 +230,70 @@ def predict(frame):
                 )
             )
             leg["bps_coverage"] = fit[3]
+            market, overrides = markets.latest_inputs(frame, f)
+            leg["overrides"] = overrides
+            groups = defaultdict(list)
+            for pid, r in lineup.items():
+                p = player_map[pid]
+                if model.double_clubs[p["team"]]:
+                    groups[pid].append("double")
+                if r["start"] - rows[pid]["start"] >= 0.2:
+                    groups[pid].append("replacement")
+                if p.get("news") and (
+                    p.get("status") == "d"
+                    or "return" in p["news"].lower()
+                    or "expected back" in p["news"].lower()
+                ):
+                    groups[pid].append("return")
+                if (
+                    p.get("penalties_order")
+                    or p.get("direct_freekicks_order")
+                    or p.get("corners_and_indirect_freekicks_order")
+                ):
+                    groups[pid].append("ranked_taker")
+                    if any(
+                        other.get("penalties_order") == 1 and lineup[q]["play"] < 0.5
+                        for q, other in ((q, player_map[q]) for q in rows)
+                        if other["team"] == p["team"]
+                    ):
+                        groups[pid].append("taker_absence")
+                if pid in frame.get("changed_takers", []):
+                    groups[pid].append("taker_change")
+                if pid in overrides:
+                    groups[pid].append("news_override")
+            leg["groups"] = dict(groups)
+            if market:
+                base, market_env = lineups.adjust(
+                    frame, f, rows, player_map, market, events, previous
+                )
+                roles = set_pieces.apply(
+                    frame, f, base, player_map, observed, assist, events
+                )
+                leg["models"][markets.MARKET] = scoring.variants(
+                    frame, f, player_map, roles, market, fit
+                )[scoring.COMBINED]
+                leg["teams"][markets.MARKET] = market_env
+            if overrides or any(pid in news_previous for pid in rows):
+                pending = {
+                    pid: news_previous.get(pid, previous.get(pid, [])) for pid in rows
+                }
+                revised, _ = lineups.adjust(
+                    frame, f, rows, player_map, means, events, pending, overrides
+                )
+                roles = set_pieces.apply(
+                    frame, f, revised, player_map, observed, assist, events
+                )
+                leg["models"][markets.NEWS] = scoring.variants(
+                    frame, f, player_map, roles, means, fit
+                )[scoring.COMBINED]
+                if f.get("kickoff_time"):
+                    for pid, r in revised.items():
+                        news_previous[pid] = [
+                            *pending[pid],
+                            (f["kickoff_time"], r["minutes"]),
+                        ]
+            else:
+                leg["models"][markets.NEWS] = leg["models"][scoring.COMBINED]
             if f.get("kickoff_time"):
                 for pid, r in lineup.items():
                     previous[pid].append((f["kickoff_time"], r["minutes"]))
@@ -228,7 +313,27 @@ def predict(frame):
             for leg in legs.values():
                 for pid, row in leg["models"].get(name, {}).items():
                     scores[pid] += row["points"]
+            if name == markets.MARKET:
+                incomplete = {
+                    str(p["id"])
+                    for f in fixtures
+                    if name not in legs[str(f["id"])]["models"]
+                    for p in players
+                    if p["team"] in (f["team_h"], f["team_a"])
+                }
+                scores = {
+                    pid: v
+                    for pid, v in scores.items()
+                    if pid not in incomplete and counts[player_map[pid]["team"]]
+                }
             weekscores[name] = scores
+        for club, count in counts.items():
+            if count > 1:
+                model.fixtures[club, week] = heuristic.fixtures[club, week]
+                for pid in clubs[club]:
+                    weekscores[REFERENCE][str(pid)] = model.points(pid, week)
+        if str(week) in frame.get("reference_forecasts", {}):
+            weekscores[REFERENCE] = frame["reference_forecasts"][str(week)]
         result[str(week)] = {"fixtures": legs, "scores": weekscores}
     return result
 
@@ -242,4 +347,6 @@ def model_names():
         scoring.DC,
         scoring.BONUS,
         scoring.COMBINED,
+        markets.MARKET,
+        markets.NEWS,
     ]

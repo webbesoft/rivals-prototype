@@ -3,7 +3,6 @@
 import math
 import random
 from collections import defaultdict
-from statistics import mean
 
 from ..forecast_ridge import solve
 from ..player_forecast import number
@@ -150,6 +149,10 @@ def match_bonus(frame, f, players, rows, means, fit):
             save_rates[pid] = (sum(number(h.get("saves")) for h in history) + 15) / (
                 sum(number(h["minutes"]) for h in history) / 90 + 5
             )
+    assigned_share = [
+        min(1, sum(rows[pid]["goals"] for pid in ids) / mu)
+        for ids, mu in zip(sides, means)
+    ]
     for _ in range(draws):
         totals = [poisson(rng, mu) for mu in means]
         scores = {}
@@ -165,7 +168,11 @@ def match_bonus(frame, f, players, rows, means, fit):
             ]
             assist_rate = min(1, sum(rows[pid]["assists"] for pid in ids) / means[side])
             for _ in range(totals[side]):
-                scorer = rng.choices(played, gw)[0] if sum(gw) > 0 else None
+                scorer = (
+                    rng.choices(played, gw)[0]
+                    if sum(gw) > 0 and rng.random() < assigned_share[side]
+                    else None
+                )
                 scorers[scorer] += 1
                 weights = [w if pid != scorer else 0 for pid, w in zip(played, aw)]
                 if sum(weights) > 0 and rng.random() < assist_rate:

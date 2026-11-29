@@ -19,3 +19,36 @@ Joined player-match shot events identify the penalty portion of historical xG. T
 ## Epoch 15 · Defensive contribution and bonus
 
 A season-specific model estimates the probability of crossing the official defensive threshold conditional on position, minutes and opponent workload. A separate ridge model fits BPS to match events and player residuals. Deterministic simulations award bonus across the two clubs using competition ranks and ties. The study captures DC-only, bonus-only and combined variants and reports the available goalkeeper save detail. Six focused tests passed and the legacy GW12 replay remained exact.
+
+## Epoch 16 · Market benchmarks and promotion decision
+
+**Keep the challenger in shadow.** v12 is the registered comparison model. The final combined challenger performed better in one inspected season and slightly worse in the next. Each comparison uses the union of the two models’ top 40 players for that deadline. RMSE is pooled across those players. The interval is for the mean of paired gameweek RMSE differences, challenger minus v12.
+
+| Diagnostic season | Gameweeks | Candidate observations | v12 RMSE | Combined RMSE | Mean weekly difference [95% interval] | XI / captain mean point differences |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2024/25 | 34 | 1,660 | 3.960 | 3.931 | −0.031 [−0.052, −0.008] | +4.35 / +1.00 |
+| 2025/26 | 35 | 1,742 | 3.612 | 3.627 | +0.010 [−0.022, +0.045] | +2.89 / −0.23 |
+
+The historical CSVs reconstruct the next gameweek, fixture difficulty and availability. They lack contemporary market quotes, official expected-points snapshots, taker orders and news overrides. The set-piece comparison in these seasons primarily measures the FPL assist adjustment. Exact multi-horizon comparisons and market/news attribution start with genuine prospective captures. The machine-readable report includes team-goal errors, clean-sheet and appearance Brier scores (the MSE of each binary label), minutes MAE, individual component errors, position and fixture calibration, stage-by-stage comparisons and source hashes. [Historical diagnostics](forecast-study-diagnostics.json) · [Promotion policy](forecast-study-policy.json)
+
+The first local study origin captured 674 players for GW13–18. Replaying its frozen inputs reproduced all six target forecasts exactly. Ten public league and European match summaries were available. The odds feed had zero matching quotes across those target fixtures at capture time. The local GW13 FPL capture reports `heuristic-v1` as the selected planner, while the earlier GW12 capture reports v12. The study uses a separate version and leaves planner selection under the existing deployment setting. [Local GW13 verification](forecast-study-live-check.json)
+
+### Running the study
+
+Apply migration `rivals.0029` and run the normal FPL worker. Its study jobs freeze GW+1 through GW+6, collect free source observations, and score final fixture results as player histories arrive. The live report identifies which origins match the registered fingerprint, pending targets, club history coverage, benchmark coverage and the outstanding promotion gates. The comparison requires ten completed live gameweeks under one policy and model fingerprint. A positive verdict opens a rollout review.
+
+```sh
+python manage.py migrate
+python manage.py report_forecasts --experiment-version forecast-study-v1 --summary
+python manage.py report_forecasts --experiment-version forecast-study-v1 --export /tmp/study-frames.json
+python manage.py backtest_forecasts --study --snapshots /tmp/study-frames.json \
+  --holdout-seasons 2026/27 --output /tmp/study-replay.json
+python manage.py backtest_forecasts --study --vaastav-root /path/to/Fantasy-Premier-League \
+  --holdout-seasons 2025-26 --output /tmp/study-diagnostic.json
+```
+
+Fit the team-goal artifact with `fit_forecast_study --csv-2022 PATH --csv-2023 PATH --csv-2024 PATH --csv-2025 PATH --output PATH`. The first two CSVs supply fitting and selection data. The last two supply diagnostic labels. Each input is the respective season’s merged gameweek CSV. The DC and BPS fits use the season-to-date player history available at each origin.
+
+The worker archives bookmaker win/draw/loss and over/under 2.5 quotes together. It removes the margin separately from each market and fits two Poisson goal means to the total and home–away balance. Each observation records its retrieval time. Fixtures without eligible prices, including partially quoted doubles, are excluded from the market comparison. Free match summaries provide cup minutes and penalty/dead-ball events where rosters and player identities match. Coverage can vary by deadline. [Football-Data fixture odds](https://football-data.co.uk/data.php) · [ESPN public match data](https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard)
+
+For a confirmed news update, use `record_forecast_news --season SEASON --fixture ID --player ID --availability PROBABILITY --source SOURCE`. Probability runs from zero to one. The worker freezes the ordinary and news-adjusted predictions together, with the source and observation time. A completed or expired origin cannot be rewritten.

@@ -4,7 +4,6 @@ import math
 import re
 from collections import defaultdict
 from datetime import datetime
-from statistics import mean
 
 from ..component_forecast import ComponentForecast, poisson_floor
 from ..player_forecast import number
@@ -127,7 +126,7 @@ def rest_load(pid, f, history, events, prior_legs):
 
 
 def adjust(frame, f, rows, players, means, events, previous, overrides=None):
-    from .engine import weights
+    from .team_goals import weights
 
     changed = {}
     reserves = {}

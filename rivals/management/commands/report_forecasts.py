@@ -26,6 +26,29 @@ class Command(BaseCommand):
         ).order_by("season", "gameweek")
         if options["season"]:
             records = records.filter(season=options["season"])
+        from rivals.services.forecast_study.engine import VERSION
+
+        if options["experiment_version"] == VERSION:
+            from rivals.services.forecast_study.report import (
+                database_report,
+                export_frames,
+            )
+
+            if options["export"]:
+                with Path(options["export"]).open("w") as stream:
+                    stream.write("[")
+                    for idx, frame in enumerate(export_frames(records)):
+                        if idx:
+                            stream.write(",")
+                        json.dump(frame, stream, allow_nan=False)
+                    stream.write("]\n")
+            else:
+                self.stdout.write(
+                    json.dumps(
+                        database_report(options["season"]), indent=2, allow_nan=False
+                    )
+                )
+            return
         if options["summary"]:
             weeks = []
             policy = promotion_policy(options["experiment_version"])

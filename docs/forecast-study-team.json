@@ -27,6 +27,10 @@
       "xg": 1.1245202638587846
     }
   },
+  "training_seasons": [
+    "2022-23",
+    "2023-24"
+  ],
   "source_sha256": [
     "b78a6d0456141f9033c32fc4122931baae780ac4a4938683451b1fce7a4fdd15",
     "e9c09c8856f1c86b4f920f46ddd5033af83409439dfda53be925df2a3e7c8a9e"

@@ -104,7 +104,7 @@ def redistribute(ids, rows, players, components, rate, order, kind, team_portion
 
 
 def apply(frame, fixture, rows, players, observed, assist, events):
-    from .engine import weights
+    from .team_goals import weights
 
     changed = {
         pid: {**r, "components": dict(r["components"])} for pid, r in rows.items()

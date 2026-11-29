@@ -16,12 +16,48 @@ class Command(BaseCommand):
         parser.add_argument("--train-seasons", nargs="*", default=[])
         parser.add_argument("--holdout-seasons", nargs="+", required=True)
         parser.add_argument("--output", required=True)
+        parser.add_argument(
+            "--study", action="store_true", help="Evaluate the six-epoch forecast study"
+        )
         parser.add_argument("--fit-ridge", action="store_true")
         parser.add_argument("--top-k", type=int, default=40)
 
     def handle(self, *args, **options):
         try:
             audit = []
+            if options["study"]:
+                from rivals.services.forecast_study.report import archive_report
+
+                if options["train_seasons"] or options["fit_ridge"]:
+                    raise ValueError(
+                        "Use fit_forecast_study for training; --study evaluates frozen models"
+                    )
+                seasons = options["holdout_seasons"]
+                if options["snapshots"]:
+                    frames = (
+                        f
+                        for f in load_frames(options["snapshots"])
+                        if f["season"] in seasons
+                    )
+                else:
+                    frames = (
+                        f
+                        for season in seasons
+                        for f in vaastav_frames(
+                            options["vaastav_root"], season, audit=audit, study=True
+                        )
+                    )
+                report = archive_report(frames)
+                if not report["completed_primary_weeks"]:
+                    raise ValueError("No complete evaluation weeks")
+                report["coverage_audit"] = audit
+                Path(options["output"]).write_text(
+                    json.dumps(report, indent=2, allow_nan=False) + "\n"
+                )
+                self.stdout.write(
+                    f'{report["completed_primary_weeks"]} evaluated origins'
+                )
+                return
             frames = (
                 load_frames(options["snapshots"])
                 if options["snapshots"]

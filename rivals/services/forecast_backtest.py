@@ -241,10 +241,13 @@ def vaastav_frames(root, season, *, audit=None, study=False):
                 if any(r.get(field) not in (None, "") for r in available):
                     p[field] = sum(number(r.get(field)) for r in available)
             players.append(p)
-            history_payload[pid] = [
-                {**r, "fixture": int(r.get("fixture") or 0)}
-                for r in (available if study else available[-6:])
-            ]
+            history_payload[pid] = (
+                available
+                if study
+                else [
+                    {**r, "fixture": int(r.get("fixture") or 0)} for r in available[-6:]
+                ]
+            )
         fixtures, seen = [], set()
         for row in current:
             fixture_id = row.get("fixture")

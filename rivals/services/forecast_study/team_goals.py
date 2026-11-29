@@ -4,6 +4,7 @@ import csv
 import hashlib
 import math
 from collections import defaultdict
+from datetime import datetime, timedelta
 from itertools import groupby
 from statistics import mean
 
@@ -74,10 +75,18 @@ class Strengths:
 
     def features(self, f):
         h, a = self.rates(f["team_h"]), self.rates(f["team_a"])
-        return [
-            (3 - number(f.get("team_" + v + "_difficulty"), 3), math.log(max(0.15, r)))
-            for v, r in (("h", h[0] * a[1]), ("a", a[0] * h[1]))
-        ]
+        usable = bool(self.matches[f["team_h"]] and self.matches[f["team_a"]])
+        features = []
+        for side, ratio in (("h", h[0] * a[1]), ("a", a[0] * h[1])):
+            difficulty = number(f.get(f"team_{side}_difficulty"))
+            features.append(
+                (
+                    3 - difficulty if difficulty in (1, 2, 3, 4, 5) else 0,
+                    math.log(max(0.15, ratio)),
+                    usable,
+                )
+            )
+        return features
 
 
 def live_strengths(frame):
@@ -105,6 +114,8 @@ def live_strengths(frame):
 
 
 def intensity(params, method, venue, features):
+    if method == "xg" and not features[2]:
+        method = "fdr"
     adjustment = {"venue": 0, "fdr": features[0], "xg": features[1]}[method]
     return max(
         0.1,
@@ -121,8 +132,15 @@ def sample(matches):
         sorted(matches, key=lambda m: m["event"]), key=lambda m: m["event"]
     ):
         current = list(group)
-        cutoff = min(m["kickoff_time"] for m in current)
-        prior = [m for m in matches if m["event"] < gw and m["kickoff_time"] < cutoff]
+        cutoff = min(
+            datetime.fromisoformat(m["kickoff_time"]) for m in current
+        ) - timedelta(minutes=90)
+        prior = [
+            m
+            for m in matches
+            if m["event"] < gw
+            and datetime.fromisoformat(m["kickoff_time"]) + timedelta(hours=3) < cutoff
+        ]
         strengths = Strengths()
         evidence = []
         for m in prior:
@@ -168,13 +186,28 @@ def fit(rows):
         ("xg", (0, 0.25, 0.5, 0.75, 1)),
     ):
         p["slope"][method] = min(
-            grid, key=lambda s: score(rows, {**p, "slope": {method: s}}, method)
+            grid,
+            key=lambda s: score(
+                rows, {**p, "slope": {**p["slope"], method: s}}, method
+            ),
         )
     return p
 
 
 def fit_team_goals(train, selection, diagnostics):
     earlier, validation = archive_matches(train), archive_matches(selection)
+
+    def verify_season(matches, year):
+        if not matches or any(
+            not (f"{year}-07" <= m["kickoff_time"][:7] <= f"{year+1}-06")
+            for m in matches
+        ):
+            raise ValueError(
+                f"CSV does not contain only {year}/{year+1} league fixtures"
+            )
+
+    verify_season(earlier, 2022)
+    verify_season(validation, 2023)
     a, b = sample(earlier), sample(validation)
     first = fit(a)
     scores = {m: score(b, first, m) for m in STAGES}
@@ -187,10 +220,13 @@ def fit_team_goals(train, selection, diagnostics):
         diagnostic_deviance={},
     )
     for season, path in diagnostics.items():
-        rows = sample(archive_matches(path))
+        matches = archive_matches(path)
+        verify_season(matches, int(season))
+        rows = sample(matches)
         final["diagnostic_deviance"][season] = {
             m: score(rows, final, m) for m in STAGES
         }
+    final["training_seasons"] = ["2022-23", "2023-24"]
     final["source_sha256"] = [
         hashlib.sha256(p.read_bytes()).hexdigest() for p in (train, selection)
     ]
@@ -207,8 +243,13 @@ def reprice(row, player, frame):
     comp["calibration"] = row["points"] - raw
 
 
+def weights(position, year):
+    return (10 if year >= 2024 else 6, 6, 5, 4)[position - 1], (4, 4, 1, 0)[
+        position - 1
+    ]
+
+
 def allocate(frame, fixture, rows, players, means):
-    from .engine import weights
 
     result = {
         pid: {**r, "components": dict(r["components"])} for pid, r in rows.items()

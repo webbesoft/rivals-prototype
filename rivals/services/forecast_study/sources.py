@@ -2,7 +2,6 @@
 
 import csv
 import io
-import logging
 import unicodedata
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -13,7 +12,6 @@ from django.utils import timezone
 
 from rivals.models import ForecastObservation
 
-LOGGER = logging.getLogger(__name__)
 ODDS_URL = "https://www.football-data.co.uk/fixtures.csv"
 ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 COMPETITIONS = (
@@ -101,18 +99,8 @@ def event_rows(summary):
     if not comp["status"]["type"]["completed"]:
         return []
     events = summary.get("keyEvents", [])
-    end = min(
-        120,
-        max(
-            90,
-            max(
-                (
-                    90 if e.get("period", {}).get("number", 0) <= 2 else 120
-                    for e in events
-                ),
-                default=90,
-            ),
-        ),
+    end = (
+        120 if any(e.get("period", {}).get("number") in (3, 4) for e in events) else 90
     )
     rows = []
     for squad in summary.get("rosters", []):
@@ -217,15 +205,26 @@ def collect(season, teams, fixtures, guard=None):
     except (requests.RequestException, UnicodeError, ValueError):
         stats["unavailable"].append("market")
     clubs = {club_key(t["name"]) for t in teams}
-    dates = f"{now-timedelta(days=10):%Y%m%d}-{now:%Y%m%d}"
+    # ESPN soccer scoreboards accept a single date. Scan completed days newest first.
+    days = [(now - timedelta(days=n)).strftime("%Y%m%d") for n in range(1, 11)]
+    scanned = set(
+        ForecastObservation.objects.filter(
+            season=season, kind="source-day", observed_at__gte=now - timedelta(days=12)
+        ).values_list("identity", flat=True)
+    )
     for league in COMPETITIONS:
         try:
+            day = next(
+                (d for d in days if f"{league}/{d}" not in scanned),
+                now.strftime("%Y%m%d"),
+            )
             response = requests.get(
                 f"{ESPN}/{league}/scoreboard",
-                params={"dates": dates, "limit": 100},
+                params={"dates": day},
                 timeout=5,
             )
             response.raise_for_status()
+            remaining = 2
             for event in sorted(
                 response.json().get("events", []), key=lambda e: e["date"], reverse=True
             ):
@@ -259,7 +258,12 @@ def collect(season, teams, fixtures, guard=None):
                         guard,
                     )
                     stats["matches"] += 1
-                break  # one new summary per competition per pass
+                remaining -= 1
+                if not remaining:
+                    break
+            else:
+                if day in days:
+                    store(season, "source-day", f"{league}/{day}", {"date": day}, guard)
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
             stats["unavailable"].append(league)
     return stats

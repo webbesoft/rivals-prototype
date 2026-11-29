@@ -197,20 +197,33 @@ def ingest(state):
         )
         from rivals.services.forecast_history_service import read_histories
 
-        # Read the worker's published pair, not another independent upstream pair.
-        source = FplApiService(snapshot_only=True)
-        bootstrap, fixtures = (
-            source.fetch_bootstrap_static(),
-            source.fetch_fixtures_data(),
-        )
-        if not bootstrap or fixtures is None:
+        from rivals.models import FplSnapshot
+
+        # Read both payloads and their publication times in one database snapshot.
+        now = timezone.now()
+        snapshots = {
+            r.key: r
+            for r in FplSnapshot.objects.filter(
+                key__in=("bootstrap", "fixtures"),
+                updated_at__lte=now,
+                expires_at__gt=now,
+            )
+        }
+        if not {"bootstrap", "fixtures"} <= snapshots.keys():
             raise RuntimeError("Published forecast sources unavailable")
+        bootstrap, fixtures = (
+            snapshots["bootstrap"].payload,
+            snapshots["fixtures"].payload,
+        )
         season = GameweekContextService.derive(bootstrap.get("events", []))["season"]
         if season != context["season"]:
             raise RuntimeError("Forecast source season changed")
+        times = {k: r.updated_at.isoformat() for k, r in snapshots.items()}
         prepared = prepare_forecast(
-            bootstrap, fixtures, histories=read_histories(season)
+            bootstrap, fixtures, histories=read_histories(season, source_times=times)
         )
+        if prepared:
+            prepared["frame"]["source_times"] = times
         return {
             "captured": publish_forecast(
                 prepared, publication_guard=lambda: check_refresh_owner(state)

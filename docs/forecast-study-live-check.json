@@ -1,0 +1,53 @@
+{
+  "season": "2026/27",
+  "gameweek": 13,
+  "captured_at": "2026-11-29T13:11:52.978124+00:00",
+  "fpl_observed_at": "2026-11-29T13:11:52.217665+00:00",
+  "market_by_target": {
+    "13": [
+      0,
+      10
+    ],
+    "14": [
+      0,
+      10
+    ],
+    "15": [
+      0,
+      10
+    ],
+    "16": [
+      0,
+      10
+    ],
+    "17": [
+      0,
+      10
+    ],
+    "18": [
+      0,
+      10
+    ]
+  },
+  "match_observations": 10,
+  "players": 674,
+  "model_fingerprint": "760999b7a8b34a505ae0a3170a33dec590ef1c9eaded0b9c7cbac6e3837993e2",
+  "policy_sha256": "b101f33b6f2eb991938a6528d525167e3d1a7e115ff89bc2729a9a8cfa8e859b",
+  "selected_planner": "heuristic-v1",
+  "replayed_target_gameweeks": [
+    "13",
+    "14",
+    "15",
+    "16",
+    "17",
+    "18"
+  ],
+  "completed_primary_weeks": 0,
+  "match_sources": {
+    "eng.1": 4,
+    "uefa.europa": 3,
+    "uefa.europa.conf": 1,
+    "uefa.champions": 2
+  },
+  "note": "Local pre-deadline input and exact replay check. Market coverage is [quoted fixtures, frozen fixtures] for each target."
+}

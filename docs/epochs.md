@@ -169,6 +169,10 @@ Validation: the full suite passes 581 Python tests and all 12 JavaScript tests. 
 
 This reconciles the identified remediation list; it does not certify the absence of every possible vulnerability. Operational limits remain: the shared SQLite installation needs one host and one serial FPL worker, large backlogs lengthen refresh intervals, and the deadline-email dispatcher is a separate scaling concern. The wide model and analysis modules can be split along the existing service boundaries as product work warrants. Live upstream payload timing and production concurrency have not been load-tested in this checkpoint.
 
+## Epochs 11–16 — Player-point forecast experiments (implemented)
+
+The [forecast delivery report](forecast-epochs.md) covers six-horizon captures, team goals, playing time, set pieces, scoring rules and prospective validation against v12.
+
 ## Product ideas to prioritise through use
 
 1. A “do this before the deadline” checklist, limited to the three highest-impact decisions, with expandable evidence.

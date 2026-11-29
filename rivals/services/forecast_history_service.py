@@ -10,11 +10,15 @@ from .gameweek_context_service import GameweekContextService
 from .historical_forecast_features import usable_history
 
 
-def read_histories(season):
+def read_histories(season, *, source_times=None):
     now = timezone.now()
     rows = FplSnapshot.objects.filter(
         key__startswith=f"element:{season}:", expires_at__gt=now, updated_at__lte=now
     )
+    if source_times is not None:
+        source_times["histories"] = {
+            row.key.rsplit(":", 1)[1]: row.updated_at.isoformat() for row in rows
+        }
     return {
         int(row.key.rsplit(":", 1)[1]): [
             h
