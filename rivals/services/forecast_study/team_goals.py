@@ -1,0 +1,239 @@
+"""Fit and evaluate match goal means using information from previous fixtures."""
+
+import csv
+import hashlib
+import math
+from collections import defaultdict
+from itertools import groupby
+from statistics import mean
+
+from ..component_forecast import poisson_floor
+from ..historical_forecast_features import rolling_strengths, fixture_proxies
+from ..player_forecast import number
+
+STAGES = {"venue": "venue", "fdr": "fixture-difficulty", "xg": "team-xg"}
+
+
+def archive_matches(path):
+    by_fixture = defaultdict(list)
+    with open(path, encoding="utf-8-sig") as stream:
+        for row in csv.DictReader(stream):
+            by_fixture[int(row["fixture"])].append(row)
+    matches = []
+    for fid, rows in by_fixture.items():
+        sides = [
+            [r for r in rows if r["was_home"].lower() == home]
+            for home in ("true", "false")
+        ]
+        if not all(sides):
+            continue
+        first = rows[0]
+        if first["team_h_score"] == "" or first["team_a_score"] == "":
+            continue
+        matches.append(
+            dict(
+                id=fid,
+                kickoff_time=first["kickoff_time"],
+                event=int(first["GW"]),
+                team_h=sides[0][0]["team"],
+                team_a=sides[1][0]["team"],
+                goals=[int(first["team_h_score"]), int(first["team_a_score"])],
+                own=sum(int(r["own_goals"] or 0) for r in rows),
+                xg=[side_xg(side) for side in sides],
+            )
+        )
+    return sorted(matches, key=lambda m: m["kickoff_time"])
+
+
+def side_xg(rows):
+    played = [r for r in rows if number(r.get("minutes")) > 0]
+    if sum(number(r.get("starts")) for r in played) != 11 or any(
+        r.get("expected_goals") in (None, "") for r in played
+    ):
+        return None
+    return sum(number(r["expected_goals"]) for r in played)
+
+
+class Strengths:
+    def __init__(self):
+        self.matches = defaultdict(list)
+
+    def rates(self, team):
+        past = self.matches[team][-12:]
+        return [(6 + sum(row[i] for row in past)) / (6 + len(past)) for i in (0, 1)]
+
+    def observe(self, m):
+        if None in m["xg"]:
+            return
+        home, away = m["team_h"], m["team_a"]
+        a, d = self.rates(home)
+        b, e = self.rates(away)
+        x, y = m["xg"]
+        self.matches[home].append((x / (1.5 * e), y / (1.2 * b)))
+        self.matches[away].append((y / (1.2 * d), x / (1.5 * a)))
+
+    def features(self, f):
+        h, a = self.rates(f["team_h"]), self.rates(f["team_a"])
+        return [
+            (3 - number(f.get("team_" + v + "_difficulty"), 3), math.log(max(0.15, r)))
+            for v, r in (("h", h[0] * a[1]), ("a", a[0] * h[1]))
+        ]
+
+
+def live_strengths(frame):
+    lookup = {f["id"]: f for f in frame["fixtures"]}
+    sides = defaultdict(lambda: [[], []])
+    for rows in frame["histories"].values():
+        for r in rows:
+            sides[int(r["fixture"])][
+                0 if str(r.get("was_home")).lower() == "true" else 1
+            ].append(r)
+    strengths = Strengths()
+    for fid, groups in sorted(
+        sides.items(),
+        key=lambda pair: next(
+            (r["kickoff_time"] for side in pair[1] for r in side), ""
+        ),
+    ):
+        f = lookup.get(fid)
+        if not f:
+            if not all(side and side[0].get("team") for side in groups):
+                continue
+            f = {"team_h": groups[0][0]["team"], "team_a": groups[1][0]["team"]}
+        strengths.observe(dict(f, xg=[side_xg(side) for side in groups]))
+    return strengths
+
+
+def intensity(params, method, venue, features):
+    adjustment = {"venue": 0, "fdr": features[0], "xg": features[1]}[method]
+    return max(
+        0.1,
+        min(
+            5.5, params["base"][venue] * math.exp(params["slope"][method] * adjustment)
+        ),
+    )
+
+
+def sample(matches):
+    """Use a fixed origin for every fixture of a gameweek, including delayed fixtures."""
+    samples = []
+    for gw, group in groupby(
+        sorted(matches, key=lambda m: m["event"]), key=lambda m: m["event"]
+    ):
+        current = list(group)
+        cutoff = min(m["kickoff_time"] for m in current)
+        prior = [m for m in matches if m["event"] < gw and m["kickoff_time"] < cutoff]
+        strengths = Strengths()
+        evidence = []
+        for m in prior:
+            strengths.observe(m)
+            for home, team in ((True, m["team_h"]), (False, m["team_a"])):
+                evidence.append(
+                    dict(
+                        team=team,
+                        fixture=m["id"],
+                        kickoff_time=m["kickoff_time"],
+                        was_home=home,
+                        team_h_score=m["goals"][0],
+                        team_a_score=m["goals"][1],
+                    )
+                )
+        ratings = rolling_strengths(
+            evidence, {m[k] for m in matches for k in ("team_h", "team_a")}
+        )
+        for m in current:
+            f = fixture_proxies([dict(m)], ratings)[0]
+            for venue, features in enumerate(strengths.features(f)):
+                samples.append((venue, features, m["goals"][venue]))
+    return samples
+
+
+def deviance(observed, mu):
+    return (
+        2 * (mu - observed + observed * math.log(observed / mu)) if observed else 2 * mu
+    )
+
+
+def score(rows, params, method):
+    return mean(deviance(y, intensity(params, method, v, f)) for v, f, y in rows)
+
+
+def fit(rows):
+    p = {
+        "base": [mean(y for v, _, y in rows if v == idx) for idx in (0, 1)],
+        "slope": {"venue": 0},
+    }
+    for method, grid in (
+        ("fdr", (0.05, 0.1, 0.15, 0.2, 0.3)),
+        ("xg", (0, 0.25, 0.5, 0.75, 1)),
+    ):
+        p["slope"][method] = min(
+            grid, key=lambda s: score(rows, {**p, "slope": {method: s}}, method)
+        )
+    return p
+
+
+def fit_team_goals(train, selection, diagnostics):
+    earlier, validation = archive_matches(train), archive_matches(selection)
+    a, b = sample(earlier), sample(validation)
+    first = fit(a)
+    scores = {m: score(b, first, m) for m in STAGES}
+    final = fit(a + b)
+    final.update(
+        selected=min(scores, key=scores.get),
+        selection_deviance=scores,
+        own_share=sum(m["own"] for m in earlier + validation)
+        / sum(sum(m["goals"]) for m in earlier + validation),
+        diagnostic_deviance={},
+    )
+    for season, path in diagnostics.items():
+        rows = sample(archive_matches(path))
+        final["diagnostic_deviance"][season] = {
+            m: score(rows, final, m) for m in STAGES
+        }
+    final["source_sha256"] = [
+        hashlib.sha256(p.read_bytes()).hexdigest() for p in (train, selection)
+    ]
+    return final
+
+
+def reprice(row, player, frame):
+    coeff = frame["parameters"]["v12"]["calibration"].get(
+        str(player["element_type"]), {"slope": 1, "offset": 0}
+    )
+    comp = row["components"]
+    raw = sum(v for k, v in comp.items() if k != "calibration")
+    row["points"] = max(0, coeff["slope"] * raw + coeff["offset"] * row["play"])
+    comp["calibration"] = row["points"] - raw
+
+
+def allocate(frame, fixture, rows, players, means):
+    from .engine import weights
+
+    result = {
+        pid: {**r, "components": dict(r["components"])} for pid, r in rows.items()
+    }
+    reserve = []
+    for i, club in enumerate((fixture["team_h"], fixture["team_a"])):
+        ids = [pid for pid in result if players[pid]["team"] == club]
+        mins = sum(result[pid]["minutes"] for pid in ids)
+        unlisted = max(0, 1 - min(990, mins) / 990)
+        assigned = (
+            means[i] * (1 - frame["parameters"]["team"]["own_share"]) * (1 - unlisted)
+        )
+        total = sum(result[pid]["goals"] for pid in ids)
+        reserve.append(means[i] - (assigned if total else 0))
+        for pid in ids:
+            r = result[pid]
+            goal, cs = weights(players[pid]["element_type"], int(frame["season"][:4]))
+            r["goals"] = assigned * r["goals"] / total if total else 0
+            r["clean_sheet"] = math.exp(-means[1 - i]) * r["sixty"]
+            r["components"].update(
+                goals=goal * r["goals"], clean_sheet=cs * r["clean_sheet"]
+            )
+            if players[pid]["element_type"] in (1, 2) and r["play"]:
+                r["components"]["conceded"] = -r["play"] * poisson_floor(
+                    means[1 - i] * r["minutes"] / (90 * r["play"]), 2
+                )
+            reprice(r, players[pid], frame)
+    return result, reserve

@@ -39,3 +39,22 @@ def test_cutoff_and_complete_history_are_shared():
     ]
     with pytest.raises(ValueError):
         freeze(dict(f, captured_at=f["deadline"]))
+
+
+def test_fixture_difficulty_and_reconciliation_without_strength_fields():
+    f = frame()
+    f["fixtures"][0]["team_h_difficulty"] = 5
+    frozen = freeze(f)
+    legs = predict(frozen)["11"]["fixtures"]
+    assert (
+        legs["1"]["teams"]["fixture-difficulty"]["goals"][0]
+        < legs["2"]["teams"]["fixture-difficulty"]["goals"][0]
+    )
+    for fixture in f["fixtures"]:
+        leg = legs[str(fixture["id"])]
+        for side, club in enumerate((fixture["team_h"], fixture["team_a"])):
+            ids = [str(p["id"]) for p in f["players"] if p["team"] == club]
+            for name, env in leg["teams"].items():
+                assert sum(leg["models"][name][i]["goals"] for i in ids) + env[
+                    "unassigned"
+                ][side] == pytest.approx(env["goals"][side])

@@ -11,6 +11,7 @@ from ..calibrated_component_forecast import (
     load_parameters,
     shadow_fingerprint,
 )
+from . import team_goals
 from ..historical_forecast_features import usable_history
 from ..player_forecast import PlayerForecast, number
 
@@ -46,7 +47,12 @@ def fingerprint(parameters):
 
 
 def parameters():
-    return {"v12": load_parameters()}
+    return {
+        "v12": load_parameters(),
+        "team": json.loads(
+            (ROOT.parents[2] / "docs/forecast-study-team.json").read_text()
+        ),
+    }
 
 
 def freeze(frame, observations=()):
@@ -122,6 +128,8 @@ def predict(frame):
     origin = frame["gameweek"]
     players = frame["players"]
     clubs = by_club(players)
+    player_map = {str(p["id"]): p for p in players}
+    strengths = team_goals.live_strengths(frame)
     model = FixtureReference(
         players,
         frame["fixtures"],
@@ -167,6 +175,19 @@ def predict(frame):
                         components=c,
                     )
             legs[str(f["id"])] = {"fixture": f["id"], "models": {REFERENCE: rows}}
+            leg = legs[str(f["id"])]
+            leg["teams"] = {}
+            features = strengths.features(f)
+            for method, name in team_goals.STAGES.items():
+                means = [
+                    team_goals.intensity(frame["parameters"]["team"], method, i, side)
+                    for i, side in enumerate(features)
+                ]
+                changed, reserve = team_goals.allocate(
+                    frame, f, rows, player_map, means
+                )
+                leg["models"][name] = changed
+                leg["teams"][name] = {"goals": means, "unassigned": reserve}
         weekscores = {
             heuristic.version: {
                 str(p["id"]): heuristic.points(p["id"], week) for p in players
@@ -189,4 +210,4 @@ def predict(frame):
 
 
 def model_names():
-    return [REFERENCE]
+    return [REFERENCE, *team_goals.STAGES.values()]

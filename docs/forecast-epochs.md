@@ -3,3 +3,7 @@
 ## Epoch 11 · Deadline capture and replay
 
 The worker freezes six target gameweeks per origin, through GW38, in a separate study record. It archives public bookmaker quotes, match rosters and set-piece orders and collects final FPL labels by fixture. Candidate inputs use completed season history, with the recent six fixtures available to the minutes and attack calculations. Coverage is recorded by club. The frozen GW12 reference reproduced all 674 v12 scores exactly. Seven focused replay and capture tests passed at this checkpoint.
+
+## Epoch 12 · A shared goal estimate per side
+
+Fit venue, difficulty and opponent-adjusted xG on the 2022/23 archive and selected on 2023/24. Team-goal deviance was 1.249, 1.235 and 1.109 respectively. The selected xG model also had the lowest deviance on the inspected 2024/25 and 2025/26 diagnostic seasons. Historical difficulty is a lagged proxy. Every attacking allocation, including the reserve for own goals and missing players, reconciles to the opponent's conceded mean. The parameters, source hashes and diagnostic scores are in [the fitted artifact](forecast-study-team.json).
