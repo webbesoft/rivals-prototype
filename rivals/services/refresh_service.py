@@ -18,6 +18,9 @@ KINDS = {
     "decisions",
     "forecast_histories",
     "forecasts",
+    "forecast_study",
+    "forecast_sources",
+    "forecast_labels",
     "forecast_reviews",
     "squad",
     "achievements",
@@ -47,6 +50,8 @@ def _skip_refresh(state, kind, context, now, force):
         interval = 120
     if kind == "forecast_histories":
         interval = 120
+    if kind in ("forecast_sources", "forecast_labels"):
+        interval = 1800
     if kind == "players":
         interval = max(interval, 900)
     return bool(

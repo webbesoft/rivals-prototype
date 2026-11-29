@@ -164,6 +164,32 @@ def ingest(state):
         from rivals.services.decision_review_service import review_decisions
 
         return {"reviewed": review_decisions(api)}
+    if state.kind in ("forecast_study", "forecast_sources", "forecast_labels"):
+        from rivals.services.forecast_study import sources, worker
+
+        guard = lambda: check_refresh_owner(state)
+        if state.kind == "forecast_study":
+            return {"captured": worker.capture(context, guard)}
+        source = FplApiService(snapshot_only=True)
+        bootstrap = source.fetch_bootstrap_static()
+        if (
+            not bootstrap
+            or GameweekContextService.derive(bootstrap["events"])["season"]
+            != context["season"]
+        ):
+            raise RuntimeError("Published study origin is unavailable")
+        if state.kind == "forecast_labels":
+            return {
+                "reviewed": worker.collect_labels(
+                    api, bootstrap, context["season"], guard
+                )
+            }
+        return sources.collect(
+            context["season"],
+            bootstrap["teams"],
+            source.fetch_fixtures_data() or [],
+            guard,
+        )
     if state.kind == "forecasts":
         from rivals.services.gameweek_forecast_service import (
             prepare_forecast,
@@ -366,6 +392,8 @@ def refresh_tick():
     enqueue_refresh("players", context=context)
     enqueue_refresh("decisions", context=context)
     enqueue_refresh("forecasts", context=context)
+    for kind in ("forecast_sources", "forecast_study", "forecast_labels"):
+        enqueue_refresh(kind, context=context)
     enqueue_refresh("forecast_reviews", context=context)
     enqueue_refresh("forecast_histories", context=context)
     team_ids = list(

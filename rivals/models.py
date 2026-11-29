@@ -1110,3 +1110,26 @@ class GameweekForecast(models.Model):
                 name="gameweek_forecast_identity",
             )
         ]
+
+
+class ForecastObservation(models.Model):
+    """A dated external observation or a final, fixture-keyed scoring label."""
+
+    season = models.CharField(max_length=7)
+    kind = models.CharField(max_length=32)
+    identity = models.CharField(max_length=128)
+    observed_at = models.DateTimeField()
+    data = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["season", "kind", "identity"],
+                name="forecast_observation_identity",
+            )
+        ]
+        indexes = [
+            models.Index(
+                fields=["season", "kind", "observed_at"], name="forecast_observed_at"
+            )
+        ]

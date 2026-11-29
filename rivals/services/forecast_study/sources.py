@@ -1,0 +1,249 @@
+"""Free, optional worker-only sources. Observations are timestamped after retrieval."""
+
+import csv
+import hashlib
+import io
+import json
+import logging
+import unicodedata
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import requests
+from django.db import transaction
+from django.utils import timezone
+
+from rivals.models import ForecastObservation
+
+LOGGER = logging.getLogger(__name__)
+ODDS_URL = "https://www.football-data.co.uk/fixtures.csv"
+ESPN = "https://site.api.espn.com/apis/site/v2/sports/soccer"
+COMPETITIONS = (
+    "eng.1",
+    "eng.fa",
+    "eng.league_cup",
+    "uefa.champions",
+    "uefa.europa",
+    "uefa.europa.conf",
+)
+
+
+def normal(name):
+    return "".join(
+        c
+        for c in unicodedata.normalize("NFKD", name or "").casefold()
+        if c.isalnum() and c.isascii()
+    )
+
+
+ALIASES = {
+    "mancity": "manchestercity",
+    "manutd": "manchesterunited",
+    "manunited": "manchesterunited",
+    "nottmforest": "nottinghamforest",
+    "nottforest": "nottinghamforest",
+    "spurs": "tottenhamhotspur",
+    "tottenham": "tottenhamhotspur",
+    "newcastle": "newcastleunited",
+    "brighton": "brightonhovealbion",
+    "afcbournemouth": "bournemouth",
+    "leeds": "leedsunited",
+    "wolves": "wolverhamptonwanderers",
+    "westham": "westhamunited",
+    "ipswich": "ipswichtown",
+    "coventry": "coventrycity",
+    "hull": "hullcity",
+    "leicester": "leicestercity",
+    "leicesterfc": "leicestercity",
+}
+
+
+def club_key(name):
+    key = normal(name)
+    return ALIASES.get(key, key)
+
+
+def odds_rows(content, teams, fixtures):
+    sides = {club_key(t["name"]): t["id"] for t in teams}
+    schedule = {
+        (
+            f["team_h"],
+            f["team_a"],
+            datetime.fromisoformat(f["kickoff_time"].replace("Z", "+00:00"))
+            .astimezone(ZoneInfo("Europe/London"))
+            .date(),
+        ): f
+        for f in fixtures
+        if f.get("kickoff_time") and not f.get("finished")
+    }
+    for row in csv.DictReader(io.StringIO(content.lstrip("\ufeff"))):
+        if row.get("Div") != "E0":
+            continue
+        try:
+            day = datetime.strptime(row["Date"], "%d/%m/%Y").date()
+            fixture = schedule[
+                sides[club_key(row["HomeTeam"])], sides[club_key(row["AwayTeam"])], day
+            ]
+            prices = [
+                float(row["B365" + col]) for col in ("H", "D", "A", ">2.5", "<2.5")
+            ]
+            if all(1 < p < 1000 for p in prices):
+                yield {
+                    "fixture": fixture["id"],
+                    "kickoff_time": fixture["kickoff_time"],
+                    "prices": prices,
+                    "source": ODDS_URL,
+                }
+        except (ValueError, KeyError, TypeError):
+            continue
+
+
+def event_rows(summary):
+    comp = summary["header"]["competitions"][0]
+    if not comp["status"]["type"]["completed"]:
+        return []
+    events = summary.get("keyEvents", [])
+    end = min(
+        120,
+        max(
+            90,
+            max(
+                (
+                    90 if e.get("period", {}).get("number", 0) <= 2 else 120
+                    for e in events
+                ),
+                default=90,
+            ),
+        ),
+    )
+    rows = []
+    for squad in summary.get("rosters", []):
+        for p in squad["roster"]:
+            pid = p["athlete"]["id"]
+            start = 0 if p.get("starter") else None
+            stop = end
+            penalties = 0
+            for e in events:
+                actors = [
+                    a.get("athlete", {}).get("id") for a in e.get("participants", [])
+                ]
+                if pid not in actors or e.get("period", {}).get("number", 0) > 4:
+                    continue
+                minute = min(
+                    end,
+                    int(
+                        e.get("clock", {})
+                        .get("displayValue", "0")
+                        .split("+")[0]
+                        .strip("'′")
+                        or 0
+                    ),
+                )
+                typ = e.get("type", {}).get("text", "").lower()
+                if typ == "substitution" and len(actors) >= 2:
+                    if actors[0] == pid:
+                        start = minute
+                    if actors[1] == pid:
+                        stop = minute
+                if "red card" in typ:
+                    stop = minute
+                if (
+                    typ.startswith("penalty")
+                    and ("scored" in typ or "missed" in typ or "saved" in typ)
+                    and actors[0] == pid
+                ):
+                    penalties += 1
+            minutes = (
+                max(0, stop - start)
+                if start is not None
+                else (None if p.get("subbedIn") else 0)
+            )
+            rows.append(
+                {
+                    "name": p["athlete"].get("displayName", ""),
+                    "team": squad["team"]["displayName"],
+                    "minutes": minutes,
+                    "penalty_attempts": penalties if events else None,
+                }
+            )
+    return rows
+
+
+def store(season, kind, identity, data, guard):
+    with transaction.atomic():
+        if guard:
+            guard()
+        ForecastObservation.objects.get_or_create(
+            season=season,
+            kind=kind,
+            identity=identity,
+            defaults={"data": data, "observed_at": timezone.now()},
+        )
+
+
+def collect(season, teams, fixtures, guard=None):
+    now = timezone.now()
+    stats = {"market": 0, "matches": 0, "unavailable": []}
+    try:
+        result = requests.get(ODDS_URL, timeout=5)
+        result.raise_for_status()
+        for quote in odds_rows(result.content.decode("utf-8-sig"), teams, fixtures):
+            if (
+                datetime.fromisoformat(quote["kickoff_time"].replace("Z", "+00:00"))
+                <= timezone.now()
+            ):
+                continue
+            identity = hashlib.sha256(
+                json.dumps(quote, sort_keys=True).encode()
+            ).hexdigest()
+            store(season, "market", identity, quote, guard)
+            stats["market"] += 1
+    except (requests.RequestException, UnicodeError, ValueError):
+        stats["unavailable"].append("market")
+    clubs = {club_key(t["name"]) for t in teams}
+    dates = f"{now-timedelta(days=10):%Y%m%d}-{now:%Y%m%d}"
+    for league in COMPETITIONS:
+        try:
+            response = requests.get(
+                f"{ESPN}/{league}/scoreboard",
+                params={"dates": dates, "limit": 100},
+                timeout=5,
+            )
+            response.raise_for_status()
+            for event in sorted(
+                response.json().get("events", []), key=lambda e: e["date"], reverse=True
+            ):
+                comp = event["competitions"][0]
+                if not comp["status"]["type"]["completed"] or not any(
+                    club_key(c["team"]["displayName"]) in clubs
+                    for c in comp["competitors"]
+                ):
+                    continue
+                identity = f"{league}/{event['id']}"
+                if ForecastObservation.objects.filter(
+                    season=season, kind="match", identity=identity
+                ).exists():
+                    continue
+                response = requests.get(
+                    f"{ESPN}/{league}/summary", params={"event": event["id"]}, timeout=5
+                )
+                response.raise_for_status()
+                rows = event_rows(response.json())
+                if rows:
+                    store(
+                        season,
+                        "match",
+                        identity,
+                        {
+                            "competition": league,
+                            "kickoff_time": event["date"],
+                            "players": rows,
+                            "source": identity,
+                        },
+                        guard,
+                    )
+                    stats["matches"] += 1
+                break  # one new summary per competition per pass
+        except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+            stats["unavailable"].append(league)
+    return stats

@@ -189,7 +189,7 @@ class ForecastDeadlinePassed(Exception):
     """Roll back a forecast whose write waited past the publication deadline."""
 
 
-def publish_forecast(prepared, *, publication_guard=None):
+def publish_forecast(prepared, *, publication_guard=None, version=EXPERIMENT_VERSION):
     if not prepared:
         return False
     frame = prepared["frame"]
@@ -201,7 +201,7 @@ def publish_forecast(prepared, *, publication_guard=None):
     identity = {
         "season": frame["season"],
         "gameweek": frame["gameweek"],
-        "version": EXPERIMENT_VERSION,
+        "version": version,
     }
     values = {
         "captured_at": captured,
@@ -251,7 +251,7 @@ def review_forecasts(api, *, publication_guard=None):
     count = 0
     for record in GameweekForecast.objects.filter(
         season=context["season"], outcomes={}, gameweek__in=finished
-    ):
+    ).exclude(version__startswith="forecast-study-"):
         payload = api.fetch_gameweek_live(
             record.gameweek, record.season, force_refresh=True
         )

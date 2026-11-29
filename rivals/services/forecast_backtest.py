@@ -170,7 +170,7 @@ def load_frames(path):
     return json.loads(path.read_text())
 
 
-def vaastav_frames(root, season, *, audit=None):
+def vaastav_frames(root, season, *, audit=None, study=False):
     """Lag-only reconstruction, explicitly NOT an exact pre-deadline replay.
 
     Never read players_raw season totals or xP. Pool/positions/club identities come
@@ -242,7 +242,8 @@ def vaastav_frames(root, season, *, audit=None):
                     p[field] = sum(number(r.get(field)) for r in available)
             players.append(p)
             history_payload[pid] = [
-                {**r, "fixture": int(r.get("fixture") or 0)} for r in available[-6:]
+                {**r, "fixture": int(r.get("fixture") or 0)}
+                for r in (available if study else available[-6:])
             ]
         fixtures, seen = [], set()
         for row in current:
@@ -272,6 +273,7 @@ def vaastav_frames(root, season, *, audit=None):
                     "team_h_difficulty": 3,
                     "team_a_difficulty": 3,
                     "finished": False,
+                    **({"kickoff_time": row["kickoff_time"]} if study else {}),
                 }
             )
         actual = defaultdict(float)
@@ -334,6 +336,7 @@ def vaastav_frames(root, season, *, audit=None):
                     "teams": teams,
                     "histories": history_payload,
                     "actual": dict(actual),
+                    **({"fixture_labels": current} if study else {}),
                     "actual_clean_sheets": cs_labels,
                     "provenance": "vaastav-v2-rolling-team-goals-shared-availability-proxy-no-ep_next",
                 }
