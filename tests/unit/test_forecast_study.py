@@ -58,3 +58,22 @@ def test_fixture_difficulty_and_reconciliation_without_strength_fields():
                 assert sum(leg["models"][name][i]["goals"] for i in ids) + env[
                     "unassigned"
                 ][side] == pytest.approx(env["goals"][side])
+
+
+def test_injured_keeper_is_replaced_and_missing_roster_is_explicit():
+    f = frame()
+    for p in f["players"]:
+        p["team"] = 1
+    f["players"][0].update(status="i")
+    f["fixtures"] = f["fixtures"][:1]
+    leg = predict(freeze(f))["11"]["fixtures"]["1"]
+    r = leg["models"]["club-minutes"]
+    assert r["1"]["start"] == 0
+    assert r["2"]["start"] == pytest.approx(1)
+    assert sum(p["start"] for p in r.values()) == pytest.approx(11)
+    assert leg["teams"]["club-minutes"]["unlisted_starts"]["100"] == {
+        "keeper": 1,
+        "outfield": 10,
+    }
+    for p in r.values():
+        assert 0 <= p["sixty"] <= p["play"] + 1e-10

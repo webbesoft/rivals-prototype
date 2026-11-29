@@ -11,7 +11,7 @@ from ..calibrated_component_forecast import (
     load_parameters,
     shadow_fingerprint,
 )
-from . import team_goals
+from . import team_goals, lineups
 from ..historical_forecast_features import usable_history
 from ..player_forecast import PlayerForecast, number
 
@@ -130,6 +130,8 @@ def predict(frame):
     clubs = by_club(players)
     player_map = {str(p["id"]): p for p in players}
     strengths = team_goals.live_strengths(frame)
+    events = lineups.player_events(frame)
+    previous = defaultdict(list)
     model = FixtureReference(
         players,
         frame["fixtures"],
@@ -152,7 +154,7 @@ def predict(frame):
         counts = Counter(t for f in fixtures for t in (f["team_h"], f["team_a"]))
         model.double_clubs = {t: n > 1 for t, n in counts.items()}
         legs = {}
-        for f in fixtures:
+        for f in sorted(fixtures, key=lambda v: (v.get("kickoff_time") or "", v["id"])):
             rows = {}
             for home, club in ((True, f["team_h"]), (False, f["team_a"])):
                 model.fixtures[club, week] = [(f, home)]
@@ -188,6 +190,16 @@ def predict(frame):
                 )
                 leg["models"][name] = changed
                 leg["teams"][name] = {"goals": means, "unassigned": reserve}
+            selected = team_goals.STAGES[frame["parameters"]["team"]["selected"]]
+            means = leg["teams"][selected]["goals"]
+            lineup, env = lineups.adjust(
+                frame, f, rows, player_map, means, events, previous
+            )
+            leg["models"][lineups.NAME] = lineup
+            leg["teams"][lineups.NAME] = env
+            if f.get("kickoff_time"):
+                for pid, r in lineup.items():
+                    previous[pid].append((f["kickoff_time"], r["minutes"]))
         weekscores = {
             heuristic.version: {
                 str(p["id"]): heuristic.points(p["id"], week) for p in players
@@ -210,4 +222,4 @@ def predict(frame):
 
 
 def model_names():
-    return [REFERENCE, *team_goals.STAGES.values()]
+    return [REFERENCE, *team_goals.STAGES.values(), lineups.NAME]
