@@ -16,8 +16,8 @@ Dotenv.load(".env.production")
 # Name of your application. Used to uniquely configure containers.
 service: rivalspy
 
-# Allow configuration checks and migrations to finish before routing new traffic.
-deploy_timeout: 120
+# Cold boots on this host can spend over two minutes in checks and migrations before Uvicorn starts.
+deploy_timeout: 300
 
 # Name of the container image.
 image: webbesoft/rivalspy

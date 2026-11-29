@@ -45,7 +45,7 @@ League failure logs include the external FPL league ID and the failed page or im
 
 ## Production
 
-The Docker image uses Python 3.15.2 for both build and runtime, matching `.python-version`, and installs production dependencies into `/opt/venv` during its build. The default `bin/start-web` command validates configuration and applies migrations before starting Uvicorn. Operational commands and the job role reuse the installed environment with `UV_NO_SYNC=1`; containers do not install dependencies at startup. Kamal allows 120 seconds for the new web container to become ready. After changing the Dockerfile, rebuild and redeploy the image with `kamal deploy`.
+The Docker image uses Python 3.15.2 for both build and runtime, matching `.python-version`, and installs production dependencies into `/opt/venv` during its build. The default `bin/start-web` command validates configuration and applies migrations before starting Uvicorn. Operational commands and the job role reuse the installed environment with `UV_NO_SYNC=1`; containers do not install dependencies at startup. Kamal allows five minutes for the new web container to become ready. After changing the Dockerfile, rebuild and redeploy the image with `kamal deploy`.
 
 Kamal's pre-deploy test hook runs on the machine invoking Kamal and explicitly installs the interpreter pinned in `.python-version` before testing. Keep that machine's `uv` current so it knows about new Python downloads: use `brew upgrade uv` for Homebrew installations or `uv self update` for standalone installations. A Python installation failure stops deployment before tests run.
 
