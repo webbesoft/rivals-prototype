@@ -136,6 +136,24 @@ def test_capture_export_and_later_news_leave_frozen_predictions_intact(tmp_path)
     record.refresh_from_db()
     later = worker.unpack(record.predictions)
     assert baseline["11"]["scores"]["combined"] == later["11"]["scores"]["combined"]
+    leg = later["11"]["fixtures"][str(fixture["id"])]
+    issued = baseline["11"]["fixtures"][str(fixture["id"])]["models"]["with-news"]["1"][
+        "points"
+    ]
+    assert leg["before_news"]["1"]["points"] == issued
+    outcome = {
+        "actual": f["actual"],
+        "fixtures": {str(fixture["id"]): {"1": {"total_points": 2}}},
+    }
+    scored = score_week(record.inputs, later["11"], 11, outcome)["component_errors"]
+    assert scored["before-news"]["points_issued_news_pair"][:2] == [1, issued]
+    assert scored["with-news"]["points_issued_news_pair"][:2] == [1, 0]
+    assert (
+        record.inputs["source_coverage_by_target"]["11"][
+            "overrides_with_issued_forecast"
+        ]
+        == 1
+    )
     assert later["11"]["scores"]["with-news"]["1"] == 0
     assert later["11"]["scores"]["combined"]["1"] > 0
     with patch("django.utils.timezone.now", return_value=record.deadline):
@@ -297,3 +315,79 @@ def test_backtest_requires_registered_cutoff_and_completed_week_per_season(tmp_p
     load.assert_called_once()
     assert json.loads(output.read_text()) == snapshot
     assert "top 40" in options["stdout"].getvalue()
+
+
+def test_return_and_source_diagnostics_only_score_observed_pairs_at_each_horizon():
+    from rivals.services.forecast_study.evaluation import source_coverage
+
+    f = frame()
+    player = f["players"][0]
+    player.update(
+        status="i", news="Ankle injury - Expected back 20 Nov", web_name="Keeper"
+    )
+    f["teams"] = [{"id": player["team"], "name": "Club"}]
+    first = next(x for x in f["fixtures"] if x["team_h"] == player["team"])
+    first["kickoff_time"] = "2026-11-19T19:00:00Z"
+    second = dict(first, id=110, event=12, kickoff_time="2026-11-23T19:00:00Z")
+    f["fixtures"] = [first, second]
+    date = "2026-11-01T12:00:00Z"
+    f["histories"] = {
+        "1": [
+            dict(minutes=90, starts=1, fixture=90, kickoff_time=date, expected_goals=0)
+        ]
+    }
+    obs = dict(
+        kind="match",
+        observed_at=f["captured_at"],
+        competition="eng.1",
+        kickoff_time=date,
+        players=[dict(team="Club", name="Keeper", penalty_attempts=0, minutes=90)],
+    )
+    study = freeze(f, [obs])
+    predictions = predict(study)
+    assert (
+        predictions["11"]["fixtures"][str(first["id"])]["models"]["club-minutes"]["1"][
+            "start"
+        ]
+        == 0
+    )
+    weekly = predictions["12"]
+    assert source_coverage(weekly) == dict(
+        fixtures=1,
+        team_xg_fixtures=0,
+        difficulty_fallback_fixtures=1,
+        market_fixtures=0,
+        set_piece_matched_fixtures=1,
+        set_piece_player_match_joins=1,
+        overrides=0,
+        overrides_with_issued_forecast=0,
+    )
+    labels = {
+        "actual": f["actual"],
+        "fixtures": {
+            "110": {
+                "1": dict(
+                    starts=1, minutes=90, total_points=2, team_h_score=1, team_a_score=0
+                )
+            }
+        },
+    }
+    result = summarize([score_week(study, weekly, 12, labels)], live=False)
+    assert result["completed_primary_weeks"] == 0
+    stats = result["horizons"]["2"]["components"]
+    current = stats["club-minutes"]["minutes_dated_return_due"]
+    assert current["predicted"] > 0
+    assert (
+        stats["club-minutes-without-dated-return"]["minutes_dated_return_due"][
+            "predicted"
+        ]
+        == 0
+    )
+    assert stats[REFERENCE]["minutes_actual_starter"]["n"] == current["n"] == 1
+    assert (
+        stats["assist-only"]["points_matched_set_piece"]["n"]
+        == stats["set-pieces"]["points_matched_set_piece"]["n"]
+        == 1
+    )
+    for method in ("venue", "team-xg", "fixture-difficulty"):
+        assert stats[method]["team_goals_fdr-fallback"]["n"] == 2

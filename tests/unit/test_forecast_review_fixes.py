@@ -224,6 +224,7 @@ def test_history_season_mismatch_never_requests_player_ids():
 @pytest.mark.django_db
 def test_failed_history_requests_back_off_before_request_limit():
     api = Mock()
+    api.fetch_fixtures_data.return_value = frame()["fixtures"]
     b = bootstrap(frame())
     b["elements"] = [{"id": i} for i in range(50)]
     api.fetch_bootstrap_static.return_value = b
@@ -427,7 +428,7 @@ def test_pending_index_renders_without_scored_metrics(prepared):
     assert "How our predictions performed" not in response.content.decode()
 
 
-def test_recently_started_history_has_consistent_coverage_and_usage():
+def test_in_progress_history_is_excluded_from_usage_and_coverage():
     histories = {
         1: [
             {
@@ -441,7 +442,7 @@ def test_recently_started_history_has_consistent_coverage_and_usage():
         bootstrap(frame()), frame()["fixtures"], histories=histories
     )
     usage = prepared["frame"]["history_usage"]
-    assert usage[1]["has_usable_history"]
+    assert not usage[1]["has_usable_history"]
     assert prepared["frame"]["history_coverage"]["fallback_players"] == sum(
         not v["has_usable_history"] for v in usage.values()
     )

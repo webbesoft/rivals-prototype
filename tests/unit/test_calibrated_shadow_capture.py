@@ -21,12 +21,15 @@ from tests.unit.test_forecast_evaluation import NOW, bootstrap, frame
 
 
 @pytest.mark.django_db
-def test_new_capture_preserves_v3_and_legacy_predictions_and_replays_frozen_parameters():
+@pytest.mark.parametrize(
+    "old_version", ["forecast-experiment-v3", "forecast-experiment-v4"]
+)
+def test_new_capture_preserves_prior_records_and_replays_frozen_parameters(old_version):
     f = frame()
     old = GameweekForecast.objects.create(
         season=f["season"],
         gameweek=f["gameweek"],
-        version="forecast-experiment-v3",
+        version=old_version,
         captured_at=NOW - timedelta(minutes=1),
         deadline=NOW + timedelta(days=3),
         inputs={"sentinel": True},
@@ -41,7 +44,7 @@ def test_new_capture_preserves_v3_and_legacy_predictions_and_replays_frozen_para
         "sentinel": {"1": 7}
     }
     assert GameweekForecast.objects.count() == 2
-    revised = GameweekForecast.objects.get(version="forecast-experiment-v4")
+    revised = GameweekForecast.objects.get(version="forecast-experiment-v5")
     baseline = forecasts(f)
     for name in ("heuristic-v1", "decision-v11"):
         assert {int(k): v for k, v in revised.predictions[name].items()} == baseline[
@@ -118,7 +121,7 @@ def test_history_check_is_read_only_by_default_and_can_capture_without_network()
         ):
             output = StringIO()
             call_command("check_forecast_history", capture=True, stdout=output)
-    assert GameweekForecast.objects.get().version == "forecast-experiment-v4"
+    assert GameweekForecast.objects.get().version == "forecast-experiment-v5"
     assert json.loads(output.getvalue())["forecast_captured"] is True
     cache.clear()
 

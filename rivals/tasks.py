@@ -235,7 +235,9 @@ def ingest(state):
             raise RuntimeError("Forecast source season changed")
         times = {k: r.updated_at.isoformat() for k, r in snapshots.items()}
         prepared = prepare_forecast(
-            bootstrap, fixtures, histories=read_histories(season, source_times=times)
+            bootstrap,
+            fixtures,
+            histories=read_histories(season, fixtures=fixtures, source_times=times),
         )
         if prepared:
             prepared["frame"]["source_times"] = times

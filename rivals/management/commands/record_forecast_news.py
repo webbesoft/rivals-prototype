@@ -3,6 +3,9 @@ from django.db import transaction
 from django.utils import timezone
 from rivals.models import ForecastObservation, GameweekForecast
 from rivals.services.gameweek_forecast_service import EXPERIMENT_VERSION
+from rivals.services.forecast_study.engine import VERSION, fingerprint, parameters
+from rivals.services.forecast_study.markets import NEWS
+from rivals.services.forecast_study.worker import unpack
 
 
 class Command(BaseCommand):
@@ -51,6 +54,44 @@ class Command(BaseCommand):
             raise CommandError(
                 "Player and fixture must be in the frozen planning horizon"
             )
+        data = {k: options[k] for k in ("fixture", "player", "availability", "source")}
+        model_hash = fingerprint(parameters())
+        study = (
+            GameweekForecast.objects.filter(
+                version=VERSION,
+                season=origin.season,
+                gameweek=origin.gameweek,
+                deadline=origin.deadline,
+                captured_at__lte=now,
+                inputs__model_fingerprint=model_hash,
+            )
+            .values_list("captured_at", "inputs__fixtures", "predictions")
+            .first()
+        )
+        if study:
+            captured, schedule, predictions = study
+            same_fixture = any(
+                all(
+                    v.get(k) == f.get(k)
+                    for k in ("id", "event", "team_h", "team_a", "kickoff_time")
+                )
+                for v in schedule
+            )
+            leg = (
+                unpack(predictions)
+                .get(str(f["event"]), {})
+                .get("fixtures", {})
+                .get(str(f["id"]), {})
+            )
+            before = leg.get("models", {}).get(NEWS, {}).get(str(p["id"]))
+            if same_fixture and before:
+                data["before_override"] = {
+                    "origin": origin.gameweek,
+                    "captured_at": captured.isoformat(),
+                    "kickoff_time": f.get("kickoff_time"),
+                    "points": before["points"],
+                    "model_fingerprint": model_hash,
+                }
         at = timezone.now()
         if at >= origin.deadline:
             raise CommandError("Origin deadline passed")
@@ -59,8 +100,6 @@ class Command(BaseCommand):
             kind="override",
             identity=f'{options["fixture"]}/{options["player"]}/{at.isoformat()}',
             observed_at=at,
-            data={
-                k: options[k] for k in ("fixture", "player", "availability", "source")
-            },
+            data=data,
         )
         self.stdout.write("Recorded for the next pre-deadline study capture.")

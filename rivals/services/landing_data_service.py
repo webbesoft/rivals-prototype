@@ -143,14 +143,19 @@ class LandingDataService:
         from .gameweek_forecast_service import EXPERIMENT_VERSION
 
         context = GameweekContextService.cached()
-        return list(
+        records = (
             GameweekForecast.objects.filter(
-                season=context["season"], version=EXPERIMENT_VERSION
+                season=context["season"],
+                version__in=(EXPERIMENT_VERSION, "forecast-experiment-v4"),
             )
             .only("gameweek", "outcomes")
             .exclude(outcomes={})
-            .order_by("-gameweek")[:5]
+            .order_by("-gameweek", "-version")
         )
+        latest = {}
+        for record in records[:10]:
+            latest.setdefault(record.gameweek, record)
+        return list(latest.values())[:5]
 
     def get_top_captain_picks(self, limit: int = 5) -> List[Dict]:
         """Get the most captained players this gameweek."""

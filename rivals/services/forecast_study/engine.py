@@ -3,7 +3,7 @@
 import hashlib
 import json
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 
 from ..calibrated_component_forecast import (
@@ -12,11 +12,13 @@ from ..calibrated_component_forecast import (
     shadow_fingerprint,
 )
 from . import team_goals, lineups, set_pieces, scoring, markets
-from ..historical_forecast_features import usable_history
+from ..gameweek_forecast_service import FIXTURE_CONTROL
+from ..completed_history import INPUT_REVISION, completed_rows, finished_by_id
 from ..player_forecast import PlayerForecast, number
 
-VERSION = "forecast-study-v1"
+VERSION = "forecast-study-v2"
 REFERENCE = CalibratedComponentForecast.version
+UNCALIBRATED_COMBINED = "combined-without-attacker-calibration"
 ROOT = Path(__file__).parent
 LABEL_FIELDS = (
     "starts",
@@ -41,6 +43,7 @@ def timestamp(value):
 def fingerprint(parameters):
     digest = hashlib.sha256(shadow_fingerprint(parameters["v12"]).encode())
     dependencies = [
+        "completed_history.py",
         "forecast_evaluation.py",
         "forecast_diagnostics.py",
         "forecast_ridge.py",
@@ -68,26 +71,12 @@ def freeze(frame, observations=()):
     at = timestamp(frame["captured_at"])
     if at >= timestamp(frame["deadline"]):
         raise ValueError("Capture must precede its origin deadline")
-    fixtures = {f["id"]: f for f in frame["fixtures"] if f.get("id") is not None}
-    history = {}
-    for pid, rows in frame.get("histories", {}).items():
-        completed = {}
-        for row in usable_history(rows):
-            try:
-                fid = int(row["fixture"])
-                kickoff = timestamp(row["kickoff_time"])
-            except (ValueError, KeyError, TypeError, AttributeError):
-                continue
-            if kickoff >= at or (
-                fid not in fixtures and kickoff + timedelta(hours=3) >= at
-            ):
-                continue
-            if fid in fixtures and not fixtures[fid].get("finished"):
-                continue
-            completed[fid] = row
-        history[str(pid)] = sorted(
-            completed.values(), key=lambda r: timestamp(r["kickoff_time"])
-        )
+    finished = finished_by_id(frame["fixtures"])
+    archive = frame.get("provenance") != "worker-pre-deadline"
+    history = {
+        str(pid): completed_rows(rows, finished, at, archive=archive)
+        for pid, rows in frame.get("histories", {}).items()
+    }
     result = {
         key: frame[key]
         for key in (
@@ -101,6 +90,7 @@ def freeze(frame, observations=()):
         )
     }
     result.update(
+        input_revision=INPUT_REVISION,
         teams=frame.get("teams", []),
         histories=history,
         parameters=parameters(),
@@ -108,6 +98,8 @@ def freeze(frame, observations=()):
         observations=[o for o in observations if timestamp(o["observed_at"]) <= at],
         provenance=frame.get("provenance", "reconstruction"),
     )
+    if "model_fingerprint" in frame:
+        result["model_fingerprint"] = frame["model_fingerprint"]
     if "reference_forecasts" in frame:
         result["reference_forecasts"] = frame["reference_forecasts"]
     result["coverage"] = {
@@ -146,6 +138,7 @@ def predict(frame):
     fit = scoring.train(frame, player_map)
     previous = defaultdict(list)
     news_previous = defaultdict(list)
+    no_return_previous = {}
     observed = set_pieces.splits(frame, events, player_map)
     assist = set_pieces.assist_factors(frame, player_map)
     model = FixtureReference(
@@ -229,9 +222,33 @@ def predict(frame):
                     frame, f, player_map, leg["models"][set_pieces.NAME], means, fit
                 )
             )
+            leg["set_piece_joins"] = {
+                pid: len(observed[pid]["kickoffs"]) for pid in rows if pid in observed
+            }
+            # Same FPL assist correction as the role model, without redistribution.
+            if leg["set_piece_joins"]:
+                leg["assist_only_points"] = {
+                    pid: r["points"]
+                    for pid, r in set_pieces.apply(
+                        frame, f, lineup, player_map, {}, assist, {}
+                    ).items()
+                }
             leg["bps_coverage"] = fit[3]
-            market, overrides = markets.latest_inputs(frame, f)
+            market, news = markets.latest_inputs(frame, f)
+            overrides = {
+                pid: observation["availability"] for pid, observation in news.items()
+            }
             leg["overrides"] = overrides
+            leg["before_news"] = {
+                pid: before
+                for pid, observation in news.items()
+                if (before := observation.get("before_override"))
+                and before["origin"] == origin
+                and before["model_fingerprint"] == frame.get("model_fingerprint")
+                and before["kickoff_time"] == f.get("kickoff_time")
+                and timestamp(before["captured_at"])
+                <= timestamp(observation["observed_at"])
+            }
             groups = defaultdict(list)
             for pid, r in lineup.items():
                 p = player_map[pid]
@@ -245,6 +262,8 @@ def predict(frame):
                     or "expected back" in p["news"].lower()
                 ):
                     groups[pid].append("return")
+                if lineups.return_due(p, f, frame):
+                    groups[pid].append("dated_return_due")
                 if (
                     p.get("penalties_order")
                     or p.get("direct_freekicks_order")
@@ -262,6 +281,33 @@ def predict(frame):
                 if pid in overrides:
                     groups[pid].append("news_override")
             leg["groups"] = dict(groups)
+            due = [pid for pid, tags in groups.items() if "dated_return_due" in tags]
+            if due or any(pid in no_return_previous for pid in rows):
+                prior = {
+                    pid: no_return_previous.get(pid, previous[pid]) for pid in rows
+                }
+                fixed, _ = lineups.adjust(
+                    frame,
+                    f,
+                    rows,
+                    player_map,
+                    means,
+                    events,
+                    prior,
+                    use_return_date=False,
+                )
+                leg["minutes_without_return"] = {
+                    pid: {
+                        k: fixed[pid][k] for k in ("start", "play", "sixty", "minutes")
+                    }
+                    for pid in due
+                }
+                if f.get("kickoff_time"):
+                    for pid in rows:
+                        no_return_previous[pid] = [
+                            *prior[pid],
+                            (f["kickoff_time"], fixed[pid]["minutes"]),
+                        ]
             if market:
                 base, market_env = lineups.adjust(
                     frame, f, rows, player_map, market, events, previous
@@ -327,6 +373,21 @@ def predict(frame):
                     if pid not in incomplete and counts[player_map[pid]["team"]]
                 }
             weekscores[name] = scores
+        # V12 clips once per gameweek; the combined model prices each fixture separately.
+        for name, source in (
+            (FIXTURE_CONTROL, REFERENCE),
+            (UNCALIBRATED_COMBINED, scoring.COMBINED),
+        ):
+            raw = dict.fromkeys(player_map, 0.0)
+            for leg in legs.values():
+                for pid, row in leg["models"][source].items():
+                    points = sum(
+                        v for k, v in row["components"].items() if k != "calibration"
+                    )
+                    raw[pid] += (
+                        max(0.0, points) if source == scoring.COMBINED else points
+                    )
+            weekscores[name] = {pid: max(0.0, value) for pid, value in raw.items()}
         for club, count in counts.items():
             if count > 1:
                 model.fixtures[club, week] = heuristic.fixtures[club, week]

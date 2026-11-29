@@ -14,9 +14,10 @@ from ..forecast_diagnostics import calibration, groups_for_frame
 from ..forecast_promotion_policy import promotion_policy
 from ..player_forecast import number
 from . import scoring, markets, team_goals
-from .engine import REFERENCE, VERSION
+from .engine import REFERENCE, VERSION, UNCALIBRATED_COMBINED, FIXTURE_CONTROL
 
 PREVIOUS = {
+    UNCALIBRATED_COMBINED: scoring.COMBINED,
     "fixture-difficulty": "venue",
     "team-xg": "venue",
     "set-pieces": "club-minutes",
@@ -83,6 +84,28 @@ def add_error(stats, name, pred, actual):
         acc[i] += v
 
 
+def source_coverage(weekly):
+    legs = weekly["fixtures"].values()
+    sources = [leg["teams"]["team-xg"]["source"] for leg in legs]
+    joins = {}
+    for leg in legs:
+        joins.update(leg.get("set_piece_joins", {}))
+    return {
+        "fixtures": len(sources),
+        "team_xg_fixtures": sources.count("xg"),
+        "difficulty_fallback_fixtures": sources.count("fdr-fallback"),
+        "market_fixtures": sum(markets.MARKET in leg["models"] for leg in legs),
+        "set_piece_matched_fixtures": sum(
+            bool(leg.get("set_piece_joins")) for leg in legs
+        ),
+        "set_piece_player_match_joins": sum(joins.values()),
+        "overrides": sum(len(leg.get("overrides", {})) for leg in legs),
+        "overrides_with_issued_forecast": sum(
+            len(leg.get("before_news", {})) for leg in legs
+        ),
+    }
+
+
 def fixture_errors(frame, weekly, labels):
     players = {str(p["id"]): p for p in frame["players"]}
     all_stats = defaultdict(dict)
@@ -99,11 +122,20 @@ def fixture_errors(frame, weekly, labels):
             ),
             None,
         )
+        xg_source = leg["teams"]["team-xg"]["source"]
         if scores:
             for model, env in leg["teams"].items():
                 for mu, field in zip(env["goals"], ("team_h_score", "team_a_score")):
                     y = number(scores[field])
                     add_error(all_stats[model], "team_goals", mu, y)
+                    if model in team_goals.STAGES.values():
+                        add_error(all_stats[model], "team_goals_" + xg_source, mu, y)
+                        add_error(
+                            all_stats[model],
+                            "team_clean_sheet_" + xg_source,
+                            math.exp(-mu),
+                            int(y == 0),
+                        )
                     add_error(
                         all_stats[model], "team_clean_sheet", math.exp(-mu), int(y == 0)
                     )
@@ -143,7 +175,62 @@ def fixture_errors(frame, weekly, labels):
                     add_error(all_stats[model], k, r[k], obs)
                     if k in ("bonus", "dc", "minutes", "points"):
                         add_error(all_stats[model], f"{k}_position_{pos}", r[k], obs)
+                    if k in ("start", "play", "sixty", "minutes") and model in (
+                        REFERENCE,
+                        "club-minutes",
+                    ):
+                        if y.get("starts") not in (None, "") and y.get(
+                            "minutes"
+                        ) not in (None, ""):
+                            role = (
+                                "starter"
+                                if number(y["starts"])
+                                else ("cameo" if number(y["minutes"]) else "unused")
+                            )
+                            add_error(all_stats[model], f"{k}_actual_{role}", r[k], obs)
+                        fixed = leg.get("minutes_without_return", {}).get(pid)
+                        if model == "club-minutes" and fixed is not None:
+                            add_error(
+                                all_stats["club-minutes-without-dated-return"],
+                                f"{k}_dated_return_due",
+                                fixed[k],
+                                obs,
+                            )
+                        for group in leg.get("groups", {}).get(pid, []):
+                            if group in (
+                                "return",
+                                "dated_return_due",
+                                "replacement",
+                                "double",
+                            ):
+                                add_error(all_stats[model], f"{k}_{group}", r[k], obs)
                     if k == "points":
+                        if model in team_goals.STAGES.values():
+                            add_error(
+                                all_stats[model], "points_" + xg_source, r[k], obs
+                            )
+                        if model == "set-pieces" and pid in leg.get(
+                            "set_piece_joins", {}
+                        ):
+                            add_error(
+                                all_stats[model], "points_matched_set_piece", r[k], obs
+                            )
+                            add_error(
+                                all_stats["assist-only"],
+                                "points_matched_set_piece",
+                                leg["assist_only_points"][pid],
+                                obs,
+                            )
+                        if model == markets.NEWS and pid in leg.get("before_news", {}):
+                            add_error(
+                                all_stats["before-news"],
+                                "points_issued_news_pair",
+                                leg["before_news"][pid]["points"],
+                                obs,
+                            )
+                            add_error(
+                                all_stats[model], "points_issued_news_pair", r[k], obs
+                            )
                         for group in leg.get("groups", {}).get(pid, []):
                             add_error(all_stats[model], "points_" + group, r[k], obs)
     return all_stats
@@ -172,6 +259,7 @@ def score_week(frame, weekly, target, outcome, *, decisions=True, policy=None):
         "groups": {},
         "sensitivity": {},
         "component_errors": fixture_errors(frame, weekly, outcome.get("fixtures", {})),
+        "source_coverage": source_coverage(weekly),
         "market_fixtures": sum(
             markets.MARKET in l["models"] for l in weekly["fixtures"].values()
         ),
@@ -244,7 +332,16 @@ def summarize(weeks, *, live, policy=None):
         pairs = {}
         for name in sorted({k for w in rows for k in w["pairs"]}):
             ms = [w["pairs"][name] for w in rows if name in w["pairs"]]
-            summary = pair_summary(ms, interval=(name == key and lead == 1))
+            summary = pair_summary(
+                ms,
+                interval=lead == 1
+                and name
+                in (
+                    key,
+                    f"{FIXTURE_CONTROL} vs {REFERENCE}",
+                    f"{UNCALIBRATED_COMBINED} vs {scoring.COMBINED}",
+                ),
+            )
             for k in ("xi_delta", "captain_delta"):
                 values = [r[k] for r in ms if k in r]
                 summary[k] = mean(values) if values else None
@@ -270,6 +367,10 @@ def summarize(weeks, *, live, policy=None):
         horizon[str(lead)] = {
             "pairs": pairs,
             "components": comp,
+            "source_coverage": {
+                metric: sum(w["source_coverage"][metric] for w in rows)
+                for metric in (rows[0]["source_coverage"] if rows else ())
+            },
             "market_fixtures": sum(r["market_fixtures"] for r in rows),
             "fixtures": sum(r["fixtures"] for r in rows),
             "overrides": sum(r["overrides"] for r in rows),

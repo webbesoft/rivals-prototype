@@ -33,6 +33,23 @@ The historical CSVs reconstruct the next gameweek, fixture difficulty and availa
 
 The first local study origin captured 674 players for GW13–18. Replaying its frozen inputs reproduced all six target forecasts exactly. Ten public league and European match summaries were available. The odds feed had zero matching quotes across those target fixtures at capture time. The local GW13 FPL capture reports `heuristic-v1` as the selected planner, while the earlier GW12 capture reports v12. The study uses a separate version and leaves planner selection under the existing deployment setting. [Local GW13 verification](forecast-study-live-check.json)
 
+## Epoch 17 · Completed matches and shadow weight comparisons
+
+Player forecasts and study captures now use FPL's `finished` flag. The history worker records which fixtures were complete before fetching each player's rows. An in-play snapshot stays ineligible after the final whistle. Legacy snapshots also need three hours between kickoff and retrieval. Historical CSV reconstructions use the three-hour proxy for fixtures absent from the reconstructed schedule. Genuine zero-minute appearances in completed fixture histories remain eligible observations.
+
+The worker still fetches at most 20 player histories in a batch. It reserves up to 15 places for forecast candidates and up to three for likely missing starters in recent fixtures nearest to eleven observed starters on both sides. Remaining places include the oldest due histories. `check_forecast_history` reports candidate readiness alongside the last study capture's source coverage for each target. Counts distinguish team xG, fixture-difficulty fallback, matched player-events, bookmaker quotes and news overrides with a previous issued forecast.
+
+New captures use `forecast-experiment-v5` and `forecast-study-v2`. Prior versions retain their own records. The registered challenger is still the calibrated combined model. The study also scores v12 and combined with attacker calibration removed on each pair's shared top-40 union. The table shows the mean weekly RMSE difference for removing calibration, with paired 95% gameweek-bootstrap intervals. Lower is better.
+
+| Inspected reconstruction | Weeks | V12 without attacker calibration | Combined without attacker calibration |
+| --- | ---: | ---: | ---: |
+| 2024/25 | 34 | −0.015 [−0.035, +0.006] | −0.025 [−0.042, −0.007] |
+| 2025/26 | 35 | −0.031 [−0.047, −0.016] | −0.040 [−0.053, −0.026] |
+
+The horizon reports compare start, appearance, 60-minute and minutes forecasts for realised starters, substitutes and unused players. They isolate the dated-return assumption against the same lineup model holding next-round availability fixed. Team-goal and player errors are split by team xG availability. The set-piece comparison holds the FPL assist correction fixed and scores players with joined historical events. The odds comparison requires every fixture in a player's target week to have a quote. News reports pair affected players with the last forecast issued for that fixture before the override when available. The defensive-contribution stage retains the simpler bonus estimate for its comparison against combined.
+
+The archives supply next-week diagnostics. Genuine pre-deadline captures supply longer-horizon and external-source evidence. The promotion thresholds continue to apply to the registered next-gameweek comparison. [Study policy](forecast-study-policy-v2.json)
+
 ### Running the study
 
 Set `FPL_PLAYER_MODEL=reviewed` to use Decision v12 while the study collects evidence. After reviewing a qualifying live report, run `python manage.py promote_forecast_study --season 2026/27`. The command rechecks the criteria and records the decision for that season, model fingerprint and policy.
@@ -43,8 +60,8 @@ Apply migration `rivals.0029` and run the normal FPL worker. Its study jobs free
 
 ```sh
 python manage.py migrate
-python manage.py report_forecasts --experiment-version forecast-study-v1 --summary
-python manage.py report_forecasts --experiment-version forecast-study-v1 --export /tmp/study-frames.json
+python manage.py report_forecasts --experiment-version forecast-study-v2 --summary
+python manage.py report_forecasts --experiment-version forecast-study-v2 --export /tmp/study-frames.json
 python manage.py backtest_forecasts --study --snapshots /tmp/study-frames.json \
   --holdout-seasons 2026/27 --output /tmp/study-replay.json
 python manage.py backtest_forecasts --study --vaastav-root /path/to/Fantasy-Premier-League \

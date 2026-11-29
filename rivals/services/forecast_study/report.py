@@ -7,8 +7,8 @@ from .evaluation import score_week, summarize
 from .worker import unpack
 
 
-def database_report(season=None):
-    records = GameweekForecast.objects.filter(version=VERSION).order_by(
+def database_report(season=None, *, version=VERSION):
+    records = GameweekForecast.objects.filter(version=version).order_by(
         "season", "gameweek"
     )
     if season:
@@ -17,8 +17,18 @@ def database_report(season=None):
     excluded = []
     pending = []
     origins = []
-    model = fingerprint(parameters())
-    policy = promotion_policy(VERSION)
+    current = version == VERSION
+    model = (
+        fingerprint(parameters())
+        if current
+        else (
+            records.filter(inputs__provenance="worker-pre-deadline")
+            .order_by("-captured_at")
+            .values_list("inputs__model_fingerprint", flat=True)
+            .first()
+        )
+    )
+    policy = promotion_policy(version)
     for record in records.iterator(chunk_size=1):
         frame = record.inputs
         if (
@@ -50,6 +60,7 @@ def database_report(season=None):
                 "match_observations": sum(
                     o["kind"] == "match" for o in frame["observations"]
                 ),
+                "source_coverage_by_target": frame.get("source_coverage_by_target"),
                 "market_by_target": {
                     w: [
                         sum(
@@ -72,7 +83,7 @@ def database_report(season=None):
                     continue
             pending.append([record.season, record.gameweek, int(target)])
     return {
-        **summarize(weeks, live=True, policy=policy),
+        **summarize(weeks, live=current, policy=policy),
         "fingerprint": model,
         "excluded_origins": excluded,
         "pending": pending,

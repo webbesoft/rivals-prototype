@@ -12,6 +12,7 @@ from .calibrated_component_forecast import (
     CalibratedComponentForecast,
     shadow_fingerprint,
 )
+from .completed_history import INPUT_REVISION
 from .forecast_history_service import read_histories
 from .player_forecast import PlayerForecast
 from . import reviewed_player_forecast as reviewed
@@ -34,7 +35,7 @@ def active_model_identity():
     if active_model_name() == "reviewed":
         return "reviewed-" + "-".join(reviewed.study_identity())
     return (
-        shadow_fingerprint()
+        f"{INPUT_REVISION}-{shadow_fingerprint()}"
         if active_model_name() == CalibratedComponentForecast.version
         else PlayerForecast.version
     )
@@ -95,7 +96,7 @@ def build_player_forecast(
         fixtures,
         scoring_gameweek,
         teams=teams,
-        histories=read_histories(season),
+        histories=read_histories(season, fixtures=fixtures),
         season=season,
     )
     fields = (

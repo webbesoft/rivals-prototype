@@ -18,16 +18,19 @@ from rivals.services.gameweek_forecast_service import prepare_forecast, publish_
 from rivals.tasks import check_refresh_owner
 
 
-def published_sources():
+def published_sources(*, source_times=None):
     # One publication read, with no network or queue side effects on a miss.
     now = timezone.now()
-    pair = dict(
-        FplSnapshot.objects.filter(
-            key__in=("bootstrap", "fixtures"),
-            expires_at__gt=now,
-            updated_at__lte=now,
-        ).values_list("key", "payload")
-    )
+    rows = FplSnapshot.objects.filter(
+        key__in=("bootstrap", "fixtures"),
+        expires_at__gt=now,
+        updated_at__lte=now,
+    ).values_list("key", "payload", "updated_at")
+    pair = {}
+    for key, payload, updated in rows:
+        pair[key] = payload
+        if source_times is not None:
+            source_times[key] = updated.isoformat()
     return pair.get("bootstrap"), pair.get("fixtures")
 
 
@@ -75,7 +78,8 @@ class Command(BaseCommand):
 
         def capture():
             # No outer transaction: the forecast publisher owns its deadline checks.
-            fresh_bootstrap, fresh_fixtures = published_sources()
+            times = {}
+            fresh_bootstrap, fresh_fixtures = published_sources(source_times=times)
             if not fresh_bootstrap or fresh_fixtures is None:
                 raise RuntimeError("Published forecast inputs expired during warmup")
             fresh_context = GameweekContextService.derive(
@@ -89,14 +93,18 @@ class Command(BaseCommand):
             prepared = prepare_forecast(
                 fresh_bootstrap,
                 fresh_fixtures,
-                histories=read_histories(context["season"]),
+                histories=read_histories(
+                    context["season"], fixtures=fresh_fixtures, source_times=times
+                ),
             )
+            if prepared:
+                prepared["frame"]["source_times"] = times
             return publish_forecast(
                 prepared, publication_guard=lambda: check_refresh_owner(state)
             )
 
         try:
-            # First establish v4 rankings so history warmup also sees its candidates.
+            # First establish current rankings so history warmup also sees its candidates.
             if options["capture"]:
                 captured = capture() or captured
             api = FplApiService()
@@ -137,7 +145,7 @@ class Command(BaseCommand):
         self.stdout.write(
             json.dumps(
                 {
-                    **history_readiness(context),
+                    **history_readiness(context, fixtures=fixtures),
                     "refreshed_histories": refreshed,
                     "forecast_captured": captured,
                 },

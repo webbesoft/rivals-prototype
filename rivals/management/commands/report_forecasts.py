@@ -44,7 +44,7 @@ class Command(BaseCommand):
             records = records.filter(season=options["season"])
         from rivals.services.forecast_study.engine import VERSION
 
-        if options["experiment_version"] == VERSION:
+        if options["experiment_version"] in (VERSION, "forecast-study-v1"):
             from rivals.services.forecast_study.report import (
                 database_report,
                 export_frames,
@@ -61,7 +61,11 @@ class Command(BaseCommand):
             else:
                 self.stdout.write(
                     json.dumps(
-                        database_report(options["season"]), indent=2, allow_nan=False
+                        database_report(
+                            options["season"], version=options["experiment_version"]
+                        ),
+                        indent=2,
+                        allow_nan=False,
                     )
                 )
             return
@@ -70,7 +74,8 @@ class Command(BaseCommand):
             policy = promotion_policy(options["experiment_version"])
             fingerprint = (
                 shadow_fingerprint()
-                if options["experiment_version"] == "forecast-experiment-v4"
+                if options["experiment_version"]
+                in ("forecast-experiment-v4", EXPERIMENT_VERSION)
                 else model_fingerprint()
             )
             excluded = []

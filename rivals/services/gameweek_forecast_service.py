@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from rivals.models import GameweekForecast
+from .completed_history import INPUT_REVISION, completed_rows, finished_by_id
 from .component_forecast import ComponentForecast
 from .calibrated_component_forecast import (
     CalibratedComponentForecast,
@@ -22,7 +23,7 @@ from .forecast_parameters import COMPONENT_CONFIG, model_fingerprint
 from .forecast_promotion_policy import promotion_policy
 from .forecast_diagnostics import groups_for_frame, coverage
 
-EXPERIMENT_VERSION = "forecast-experiment-v4"
+EXPERIMENT_VERSION = "forecast-experiment-v5"
 FIXTURE_CONTROL = "decision-v12-fixture-only"
 
 
@@ -93,7 +94,9 @@ def prepare_forecast(bootstrap, fixtures, *, captured_at=None, histories=None):
     ]
     if not players:
         return None
+    finished = finished_by_id(fixtures)
     frame = {
+        "input_revision": INPUT_REVISION,
         "season": context["season"],
         "gameweek": week,
         "captured_at": now.isoformat(),
@@ -111,7 +114,10 @@ def prepare_forecast(bootstrap, fixtures, *, captured_at=None, histories=None):
         "revised_parameters": deepcopy(load_parameters()),
         "fixtures": fixtures,
         "teams": bootstrap.get("teams", []),
-        "histories": histories or {},
+        "histories": {
+            pid: completed_rows(rows, finished, now)
+            for pid, rows in (histories or {}).items()
+        },
         "provenance": "worker-pre-deadline",
     }
     predictions = forecasts(frame)

@@ -37,7 +37,7 @@ def player_events(frame):
     return events
 
 
-def availability(p, fixture, frame):
+def availability(p, fixture, frame, *, use_return_date=True):
     cap = (
         min(1, max(0, number(p.get("chance_of_playing_next_round"), 100) / 100))
         if p.get("status", "a") in ("a", "d")
@@ -46,22 +46,22 @@ def availability(p, fixture, frame):
     if p.get("availability_source") == "recent-match-proxy":
         # Archive proxies describe previous usage; role evidence already includes that usage.
         return 1.0
-    news = p.get("news") or ""
-    match = re.search(r"expected back (\d{1,2} [a-z]{3})", news, re.I)
-    if match and fixture.get("kickoff_time"):
-        capture = datetime.fromisoformat(frame["captured_at"])
-        try:
-            date = datetime.strptime(f"{capture.year} {match[1]}", "%Y %d %b").date()
-            if (date - capture.date()).days < -180:
-                date = date.replace(year=date.year + 1)
-            if (
-                date >= capture.date()
-                and datetime.fromisoformat(fixture["kickoff_time"]).date() >= date
-            ):
-                cap = max(cap, 0.75)
-        except ValueError:
-            pass
-    return cap
+    return max(cap, 0.75) if use_return_date and return_due(p, fixture, frame) else cap
+
+
+def return_due(p, fixture, frame):
+    """The target kickoff falls on or after a dated return known at capture."""
+    match = re.search(r"expected back (\d{1,2} [a-z]{3})", p.get("news") or "", re.I)
+    if not match or not fixture.get("kickoff_time"):
+        return False
+    capture = datetime.fromisoformat(frame["captured_at"]).date()
+    try:
+        date = datetime.strptime(f"{capture.year} {match[1]}", "%Y %d %b").date()
+        if (date - capture).days < -180:
+            date = date.replace(year=date.year + 1)
+    except ValueError:
+        return False
+    return capture <= date <= datetime.fromisoformat(fixture["kickoff_time"]).date()
 
 
 def allocate_slots(scores, caps, slots):
@@ -125,7 +125,18 @@ def rest_load(pid, f, history, events, prior_legs):
     )
 
 
-def adjust(frame, f, rows, players, means, events, previous, overrides=None):
+def adjust(
+    frame,
+    f,
+    rows,
+    players,
+    means,
+    events,
+    previous,
+    overrides=None,
+    *,
+    use_return_date=True,
+):
     from .team_goals import weights
 
     changed = {}
@@ -135,7 +146,7 @@ def adjust(frame, f, rows, players, means, events, previous, overrides=None):
         caps, scores = {}, {}
         for pid in ids:
             p = players[pid]
-            cap = availability(p, f, frame)
+            cap = availability(p, f, frame, use_return_date=use_return_date)
             if overrides and pid in overrides:
                 cap = overrides[pid]
             history = frame["histories"].get(pid, [])

@@ -48,7 +48,7 @@ The independent `forecasts` refresh job computes an experiment from the bootstra
 and fixture pair published by the context worker. Its preparation and publication
 failures have their own retry/error state; they cannot roll back core snapshots.
 It stores one `GameweekForecast` per season,
-gameweek and experiment version (`forecast-experiment-v4`), independent of whether
+gameweek and experiment version (`forecast-experiment-v5`), independent of whether
 any manager saves a transfer plan.
 
 The record contains the complete raw bootstrap snapshot (including events,

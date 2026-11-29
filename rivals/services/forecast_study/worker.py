@@ -18,6 +18,7 @@ from ..gameweek_context_service import GameweekContextService
 from ..gameweek_forecast_service import EXPERIMENT_VERSION, publish_forecast
 from ..calibrated_component_forecast import CalibratedComponentForecast
 from .engine import VERSION, LABEL_FIELDS, fingerprint, freeze, predict
+from .evaluation import source_coverage
 from ..forecast_promotion_policy import promotion_policy
 
 
@@ -65,12 +66,12 @@ def capture(context, guard=None):
     source = dict(origin.inputs, captured_at=now.isoformat())
     prior = (
         GameweekForecast.objects.filter(
-            version=EXPERIMENT_VERSION,
+            version__in=(EXPERIMENT_VERSION, "forecast-experiment-v4"),
             season=origin.season,
             gameweek__lt=origin.gameweek,
             deadline__lt=now,
         )
-        .order_by("-gameweek")
+        .order_by("-gameweek", "-version")
         .values_list("inputs__players", flat=True)
         .first()
     )
@@ -113,8 +114,12 @@ def capture(context, guard=None):
     frame["promotion_policy"] = promotion_policy(VERSION)
     frame["fpl_observed_at"] = origin.captured_at.isoformat()
     frame["model_fingerprint"] = fingerprint(frame["parameters"])
+    predictions = predict(frame)
+    frame["source_coverage_by_target"] = {
+        week: source_coverage(target) for week, target in predictions.items()
+    }
     return publish_forecast(
-        {"frame": frame, "predictions": pack(predict(frame)), "selections": {}},
+        {"frame": frame, "predictions": pack(predictions), "selections": {}},
         publication_guard=guard,
         version=VERSION,
     )
@@ -123,7 +128,7 @@ def capture(context, guard=None):
 def collect_labels(api, bootstrap, season, guard=None, *, fixtures=None):
     """Merge verified final rows as player histories arrive, including explicit zeroes."""
     origins = GameweekForecast.objects.filter(
-        season=season, version=VERSION
+        season=season, version__in=(VERSION, "forecast-study-v1")
     ).values_list("gameweek", "inputs__players")
     pools = {}
     for origin, players in origins:

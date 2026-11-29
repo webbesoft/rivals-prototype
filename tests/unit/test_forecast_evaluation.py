@@ -303,6 +303,7 @@ def test_history_worker_is_bounded_and_expired_histories_are_excluded():
 
     api = Mock()
     api.BASE_URL = "https://example.test/api"
+    api.fetch_fixtures_data.return_value = frame()["fixtures"]
     api.fetch_bootstrap_static.return_value = {
         "elements": [{"id": i} for i in range(50)],
         "events": bootstrap(frame())["events"],
@@ -348,7 +349,8 @@ def test_public_accuracy_table_renders_frozen_results():
     assert "55.5" in html and "4/11" in html
 
 
-def test_team_analysis_uses_exact_week_not_five_week_average():
+def test_team_analysis_uses_exact_week_not_five_week_average(settings):
+    settings.FPL_PLAYER_MODEL = "heuristic-v1"
     from rivals.services.team_analysis_service import TeamAnalysisService
 
     f = frame()
@@ -490,7 +492,7 @@ def test_v11_shadow_freezes_raw_bootstrap_and_preserves_default():
         assert prepared["predictions"]["heuristic-v1"] == forecasts(f)["heuristic-v1"]
         publish_forecast(prepared)
     record = GameweekForecast.objects.get()
-    assert record.version == "forecast-experiment-v4"
+    assert record.version == "forecast-experiment-v5"
     assert (
         record.inputs["bootstrap"]["elements"][0]["ep_next"]
         == b["elements"][0]["ep_next"]
@@ -712,7 +714,9 @@ def test_pooled_calibration_slope_and_clean_sheet_diagnostic_use_frozen_componen
 @pytest.mark.django_db
 def test_fallback_coverage_and_policy_are_frozen_before_outcomes():
     f = frame()
-    histories = {1: [{"minutes": 90}], 2: [{"minutes": None}]}
+    prior = {"fixture": 90, "kickoff_time": "2026-11-01T12:00:00Z"}
+    f["fixtures"].append(dict(id=90, event=9, team_h=1, team_a=2, finished=True))
+    histories = {1: [dict(prior, minutes=90)], 2: [dict(prior, minutes=None)]}
     prepared = prepare_forecast(
         bootstrap(f), f["fixtures"], captured_at=NOW, histories=histories
     )

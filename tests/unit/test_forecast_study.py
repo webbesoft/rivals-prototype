@@ -324,3 +324,44 @@ def test_bonus_clean_sheets_follow_shared_goal_times_and_played_minutes(monkeypa
     )
     assert {s["60"] for s in draws} == {0, 1}
     assert all(s["59"] == s["90"] == 0 for s in draws)
+
+
+def test_shadow_attacker_controls_reproduce_v12_and_remove_only_combined_calibration():
+    from rivals.services.calibrated_component_forecast import identity_parameters
+    from rivals.services.forecast_study.engine import (
+        FIXTURE_CONTROL,
+        UNCALIBRATED_COMBINED,
+    )
+
+    f = frame()
+    f["fixtures"].append(dict(f["fixtures"][0], id=99))
+    frozen = freeze(f)
+    control = CalibratedComponentForecast(
+        f["players"],
+        f["fixtures"],
+        f["scoring_gameweek"],
+        season=f["season"],
+        parameters=identity_parameters(frozen["parameters"]["v12"]["strength_power"]),
+    )
+    predictions = predict(frozen)
+    for week, target in predictions.items():
+        assert target["scores"][FIXTURE_CONTROL] == pytest.approx(
+            {str(i): control.points(i, int(week)) for i in control.players}
+        )
+        for p in f["players"]:
+            pid = str(p["id"])
+            raw = [
+                r["models"]["combined"][pid]["components"]
+                for r in target["fixtures"].values()
+                if pid in r["models"]["combined"]
+            ]
+            assert target["scores"][UNCALIBRATED_COMBINED][pid] == pytest.approx(
+                sum(
+                    max(0, sum(v for k, v in c.items() if k != "calibration"))
+                    for c in raw
+                )
+            )
+    assert (
+        predictions["11"]["scores"][FIXTURE_CONTROL]
+        != predictions["11"]["scores"][REFERENCE]
+    )

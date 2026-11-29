@@ -35,7 +35,7 @@ def splits(frame, events, players):
             for h in frame["histories"].get(pid, [])
         }
         total_xg = attempts = direct_goals = corner_assists = assists = goals = 0.0
-        covered = 0
+        covered = set()
         for kickoff, competition, stats in matches:
             h = history.get(datetime.fromisoformat(kickoff))
             if (
@@ -47,7 +47,9 @@ def splits(frame, events, players):
                 continue
             if not number(h["minutes"]):
                 continue
-            covered += 1
+            if kickoff in covered:
+                continue
+            covered.add(kickoff)
             total_xg += number(h["expected_goals"])
             attempts += stats["penalty_attempts"]
             goals += number(h.get("goals_scored"))
@@ -56,6 +58,7 @@ def splits(frame, events, players):
             corner_assists += number(stats.get("deadball_assists"))
         if covered:
             result[pid] = {
+                "kickoffs": covered,
                 "penalty": min(1, PENALTY_XG * attempts / max(0.01, total_xg)),
                 "direct": min(1, direct_goals / max(1, goals)),
                 "corner": min(1, corner_assists / max(1, assists)),
@@ -134,7 +137,7 @@ def apply(frame, fixture, rows, players, observed, assist, events):
                 if (
                     competition != "eng.1"
                     or event.get("penalty_attempts") is None
-                    or pid not in observed
+                    or date not in observed.get(pid, {}).get("kickoffs", ())
                 ):
                     continue
                 totals = matches[date]
