@@ -1,0 +1,120 @@
+import hashlib
+import json
+from datetime import timedelta
+from unittest.mock import Mock, patch
+
+import pytest
+
+from rivals.models import ForecastObservation, FplSnapshot, GameweekForecast
+from rivals.services.achievement_service import publish_events
+from rivals.services.forecast_study import sources, worker
+from rivals.services.forecast_study.engine import LABEL_FIELDS, VERSION
+from tests.unit.test_forecast_evaluation import NOW
+
+SEASON = "2026/27"
+
+
+@pytest.mark.django_db
+def test_market_retrievals_preserve_returning_prices_and_legacy_observations():
+    teams = [{"name": "Home", "id": 1}, {"name": "Away", "id": 2}]
+    fixtures = [
+        {"id": 7, "team_h": 1, "team_a": 2, "kickoff_time": "2026-11-12T15:00:00Z"}
+    ]
+
+    def feed(price):
+        return (
+            "Div,Date,HomeTeam,AwayTeam,B365H,B365D,B365A,B365>2.5,B365<2.5\n"
+            f"E0,12/11/2026,Home,Away,{price},3,4,2,2\n"
+        )
+
+    quote = next(sources.odds_rows(feed(2), teams, fixtures))
+    legacy = ForecastObservation.objects.create(
+        season=SEASON,
+        kind="market",
+        identity=hashlib.sha256(json.dumps(quote, sort_keys=True).encode()).hexdigest(),
+        data=quote,
+        observed_at=NOW,
+    )
+    with (
+        patch.object(sources, "COMPETITIONS", ()),
+        patch.object(sources.requests, "get") as get,
+    ):
+        for minute, price in enumerate((3, 2, 3), start=1):
+            get.return_value.content = feed(price).encode()
+            with patch.object(
+                sources.timezone, "now", return_value=NOW + timedelta(minutes=minute)
+            ):
+                sources.collect(SEASON, teams, fixtures)
+
+    rows = list(ForecastObservation.objects.order_by("observed_at"))
+    assert [row.data["prices"][0] for row in rows] == [2, 3, 2, 3]
+    assert [row.observed_at for row in rows] == [
+        NOW + timedelta(minutes=i) for i in range(4)
+    ]
+    assert (rows[0].pk, rows[0].identity, rows[0].data) == (
+        legacy.pk,
+        legacy.identity,
+        quote,
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("existing_cursor", [False, True])
+def test_labels_retry_with_histories_published_before_the_first_label_pass(
+    existing_cursor,
+):
+    GameweekForecast.objects.create(
+        season=SEASON,
+        gameweek=11,
+        version=VERSION,
+        captured_at=NOW - timedelta(days=4),
+        deadline=NOW - timedelta(days=3),
+        inputs={"players": [{"id": 1}, {"id": 2}]},
+        predictions={},
+        selections={},
+    )
+    events = [{"id": 11, "finished": True, "data_checked": True}]
+    with patch("django.utils.timezone.now", return_value=NOW):
+        publish_events(SEASON, events)
+    labels = dict.fromkeys(LABEL_FIELDS, 0)
+    labels.update(team_h_score=1, team_a_score=0)
+    row = dict(labels, round=11, fixture=7)
+    for pid, minutes in [(1, 1), (2, -1)]:
+        FplSnapshot.objects.create(
+            key=f"element:{SEASON}:{pid}",
+            payload={"history": [row]},
+            updated_at=NOW + timedelta(minutes=minutes),
+            expires_at=NOW + timedelta(hours=6),
+        )
+
+    first_pass = NOW + timedelta(minutes=2)
+    if existing_cursor:
+        ForecastObservation.objects.create(
+            season=SEASON,
+            kind="results",
+            identity="11",
+            observed_at=first_pass,
+            data={
+                "actual": {},
+                "fixtures": {},
+                "history_cursor": first_pass.isoformat(),
+            },
+        )
+    api = Mock()
+    api.fetch_gameweek_live.side_effect = [
+        TimeoutError,
+        {"elements": [{"id": pid, "stats": {"total_points": 0}} for pid in (1, 2)]},
+    ]
+    with patch(
+        "django.utils.timezone.now", return_value=first_pass + timedelta(minutes=1)
+    ):
+        with pytest.raises(TimeoutError):
+            worker.collect_labels(api, {"events": events}, SEASON)
+        assert worker.collect_labels(api, {"events": events}, SEASON) == 1
+        assert worker.collect_labels(api, {"events": events}, SEASON) == 0
+
+    result = ForecastObservation.objects.get(
+        season=SEASON, kind="results", identity="11"
+    )
+    assert result.data["actual"] == {"1": 0, "2": 0}
+    assert result.data["fixtures"] == {"7": {"1": labels}}

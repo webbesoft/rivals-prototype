@@ -1,7 +1,14 @@
+from datetime import datetime
+
 from django.db import transaction
 from django.utils import timezone
 
-from rivals.models import ForecastObservation, FplSnapshot, GameweekForecast
+from rivals.models import (
+    AchievementEvent,
+    ForecastObservation,
+    FplSnapshot,
+    GameweekForecast,
+)
 from ..gameweek_forecast_service import EXPERIMENT_VERSION, publish_forecast
 from .engine import VERSION, LABEL_FIELDS, fingerprint, freeze, predict
 
@@ -54,6 +61,12 @@ def collect_labels(api, bootstrap, season, guard=None):
     ]
     if not finished:
         return 0
+    boundary = timezone.now()
+    finalised = dict(
+        AchievementEvent.objects.filter(
+            season=season, finished=True, data_checked=True, finalised_at__isnull=False
+        ).values_list("gameweek", "finalised_at")
+    )
     count = 0
     for week in finished:
         with transaction.atomic():
@@ -64,7 +77,7 @@ def collect_labels(api, bootstrap, season, guard=None):
                 kind="results",
                 identity=str(week),
                 defaults={
-                    "observed_at": timezone.now(),
+                    "observed_at": boundary,
                     "data": {"actual": {}, "fixtures": {}},
                 },
             )
@@ -76,9 +89,17 @@ def collect_labels(api, bootstrap, season, guard=None):
                 for p in payload.get("elements", [])
                 if p.get("stats", {}).get("total_points") is not None
             }
+        start = finalised.get(week, final.observed_at)
+        # An older cursor may have skipped histories published before the first label pass.
+        if final.data.get("history_start") == start.isoformat():
+            since = datetime.fromisoformat(final.data["history_cursor"])
+        else:
+            since = start
         new = {}
         for key, payload in FplSnapshot.objects.filter(
-            key__startswith=f"element:{season}:", updated_at__gte=final.observed_at
+            key__startswith=f"element:{season}:",
+            updated_at__gte=since,
+            updated_at__lt=boundary,
         ).values_list("key", "payload"):
             pid = key.rsplit(":", 1)[1]
             for r in payload.get("history", []):
@@ -98,6 +119,10 @@ def collect_labels(api, bootstrap, season, guard=None):
             for fid, rows in new.items():
                 data["fixtures"].setdefault(fid, {}).update(rows)
             if data != final.data or new or actual != final.data["actual"]:
-                locked.save(update_fields=["data"])
                 count += 1
+            data["history_start"] = start.isoformat()
+            data["history_cursor"] = max(
+                data.get("history_cursor", ""), boundary.isoformat()
+            )
+            locked.save(update_fields=["data"])
     return count

@@ -1,9 +1,7 @@
 """Free, optional worker-only sources. Observations are timestamped after retrieval."""
 
 import csv
-import hashlib
 import io
-import json
 import logging
 import unicodedata
 from datetime import datetime, timedelta
@@ -188,7 +186,7 @@ def event_rows(summary):
     return rows
 
 
-def store(season, kind, identity, data, guard):
+def store(season, kind, identity, data, guard, *, observed_at=None):
     with transaction.atomic():
         if guard:
             guard()
@@ -196,7 +194,7 @@ def store(season, kind, identity, data, guard):
             season=season,
             kind=kind,
             identity=identity,
-            defaults={"data": data, "observed_at": timezone.now()},
+            defaults={"data": data, "observed_at": observed_at or timezone.now()},
         )
 
 
@@ -206,16 +204,15 @@ def collect(season, teams, fixtures, guard=None):
     try:
         result = requests.get(ODDS_URL, timeout=5)
         result.raise_for_status()
+        sampled_at = timezone.now()
         for quote in odds_rows(result.content.decode("utf-8-sig"), teams, fixtures):
             if (
                 datetime.fromisoformat(quote["kickoff_time"].replace("Z", "+00:00"))
-                <= timezone.now()
+                <= sampled_at
             ):
                 continue
-            identity = hashlib.sha256(
-                json.dumps(quote, sort_keys=True).encode()
-            ).hexdigest()
-            store(season, "market", identity, quote, guard)
+            identity = f'{quote["fixture"]}/{sampled_at.isoformat()}'
+            store(season, "market", identity, quote, guard, observed_at=sampled_at)
             stats["market"] += 1
     except (requests.RequestException, UnicodeError, ValueError):
         stats["unavailable"].append("market")

@@ -30,10 +30,13 @@ def test_cutoff_and_complete_history_are_shared():
         for i in range(1, 11)
     ]
     f["histories"] = {
-        "1": rows
-        + [dict(rows[0], fixture=1), dict(rows[0], kickoff_time=f["deadline"])]
+        1: rows + [dict(rows[0], fixture=1), dict(rows[0], kickoff_time=f["deadline"])]
     }
-    assert freeze(f)["histories"]["1"] == rows
+    frozen = freeze(f)
+    assert frozen["histories"]["1"] == rows
+    assert (
+        predict(frozen)["11"]["fixtures"]["2"]["models"][REFERENCE]["1"]["minutes"] == 0
+    )
     assert not freeze(f, [{"kind": "market", "observed_at": f["deadline"]}])[
         "observations"
     ]
