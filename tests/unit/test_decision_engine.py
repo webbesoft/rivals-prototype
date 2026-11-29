@@ -412,7 +412,7 @@ def forecast_routes(engine, projections, moves):
 
 
 @pytest.mark.django_db
-def test_immediate_route_can_differ_from_a_longer_term_gain(manager, api):
+def test_rolling_before_a_fixture_swing_beats_buying_early(manager, api):
     engine = DecisionEngine(manager, api).load()
     forecast_routes(
         engine,
@@ -420,14 +420,81 @@ def test_immediate_route_can_differ_from_a_longer_term_gain(manager, api):
         [[(3, 17)], [(3, 21)]],
     )
     report = engine.report(confirmed(engine, free_transfers=0))
-    assert report["best"]["key"] == "3:17"
-    assert report["best"]["immediate"]["net_gain"] == -4
-    assert report["best"]["net_gain"] > 0
+    best = report["best"]
+    assert best["key"] == "3:17@12"
+    assert best["immediate"]["net_gain"] == 0
+    assert best["net_gain"] == pytest.approx(report["transfer_timing"]["now_gain"] + 4)
+    assert best["net_gain"] == report["transfer_timing"]["later_gain"]
+    assert best["free_next"] == 1 and best["hits"] == 0
+    assert best["lineups"][0] == report["baseline"]["lineups"][0]
+    assert 17 in best["lineups"][1]["xi"]
     assert report["short_term"]["key"] == "3:21"
     assert report["short_term"]["immediate"]["net_gain"] > 0
     html = render_to_string("partials/decision_summary.html", {"report": report})
-    assert "A longer-term move" in html and "Holding projects more points" in html
+    assert "Roll now · Buy for GW12" in html
     assert "Best for GW11" in html and "GW11–13" in html
+
+    from rivals.views.decision_views import outlook_context, report_context
+
+    report_context(report, manager)
+    client = Client()
+    client.force_login(manager)
+    with patch.object(DecisionEngine, "report", return_value=report):
+        response = client.post(
+            reverse("rivals:decisions.save"), {"choice": best["save_token"]}
+        )
+    assert response.status_code == 302
+    engine.saved = TeamPlanningInput.objects.get(user=manager, gameweek=11)
+    outlook = outlook_context(engine, report)
+    assert outlook["outlook_route"]["key"] == best["key"]
+    for index, week in enumerate(outlook["route_weeks"]):
+        squad = {p["id"] for row in week["rows"] for p in row["players"]} | {
+            p["id"] for p in week["bench"]
+        }
+        assert len(squad) == 15
+        assert (3 in squad, 17 in squad) == (index == 0, index > 0)
+
+
+@pytest.mark.django_db
+def test_deferred_pair_costs_one_hit_only_in_its_purchase_week(manager, api):
+    engine = DecisionEngine(manager, api).load()
+    engine.prepare(confirmed(engine, free_transfers=0))
+    base = engine.evaluate(engine.ids)
+    moves = [(3, 17), (8, 18)]
+    now = engine.candidate(moves, base)
+    later = engine.candidate(moves, base, transfer_week=12)
+    last = engine.candidate(moves, base, transfer_week=13)
+    assert (now["hits"], later["hits"], last["hits"]) == (8, 4, 0)
+    assert [w["hits"] for w in engine.weekly_comparison(later, base)] == [0, 4, 0]
+    assert later["immediate"]["net_gain"] == 0
+    assert engine.candidate(moves, base, transfer_week=14) is None
+    engine.inputs_used["free_transfers"] = 5
+    at_cap = engine.candidate(moves, base, transfer_week=13)
+    assert at_cap["free_next"] == 5
+    assert at_cap["free_after_window"] == 3
+
+    record = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=11,
+        fingerprint="scheduled-pair",
+        snapshot={"chosen": later, "report": {"baseline": base, "weeks": engine.weeks}},
+    )
+    events = api.fetch_bootstrap_static.return_value["events"]
+    next(e for e in events if e["id"] == 11).update(finished=True, data_checked=True)
+    api.fetch_gameweek_live.return_value = {
+        "elements": [
+            {"id": pid, "stats": {"total_points": 2}} for pid in engine.players
+        ]
+    }
+    review_decisions(api)
+    record.refresh_from_db()
+    assert record.outcomes["net_gain"] == 0
+    next(e for e in events if e["id"] == 12).update(finished=True, data_checked=True)
+    review_decisions(api)
+    record.refresh_from_db()
+    assert record.outcomes["net_gain"] == -4
 
 
 @pytest.mark.django_db

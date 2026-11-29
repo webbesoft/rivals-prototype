@@ -1,5 +1,5 @@
 <tr>
-  <th scope="row"><strong>{{ label }}</strong>
+  <th scope="row"><strong>{{ label }}</strong>{% if option.deferred_week %}<span>Roll now · Buy for GW{{ option.deferred_week }}</span>{% endif %}
     {% for move in option.moves %}<span>{{ move.out_name }} → {{ move.in_name }}</span>{% empty %}<span>Hold squad</span>{% endfor %}
     {% if show_assumptions and option.unknown %}<small>{{ option.unknown|join:" · " }}</small>{% endif %}
   </th>

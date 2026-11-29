@@ -4,6 +4,7 @@
 def planner_pitch_weeks(report, route=None, forecasts=None):
     weeks = []
     slots = {move["in"]: move["out"] for move in route["moves"]} if route else {}
+    deferred_week = route.get("deferred_week") if route else None
     for lineup in (route or report["baseline"])["lineups"]:
         points = round(lineup["points"], 1)
         benchmark = report.get("benchmarks", {}).get(lineup["gameweek"])
@@ -16,6 +17,10 @@ def planner_pitch_weeks(report, route=None, forecasts=None):
             }
         players = []
         for player in (forecasts if forecasts is not None else report["players"]):
+            if deferred_week:
+                missing = slots if lineup["gameweek"] < deferred_week else slots.values()
+                if player["id"] in missing:
+                    continue
             fixture = next(
                 f for f in player["schedule"] if f["gameweek"] == lineup["gameweek"]
             )

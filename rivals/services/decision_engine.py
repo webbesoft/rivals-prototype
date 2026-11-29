@@ -48,8 +48,14 @@ def digest(value):
     ).hexdigest()
 
 
+def transfer_hit(count, available):
+    if count == 0:
+        return 0
+    return 4 * max(0, count - available) if available is not None else None
+
+
 class DecisionEngine:
-    VERSION = "decision-v10-planned-lineup"
+    VERSION = "decision-v11-transfer-timing"
 
     def __init__(self, user, api=None, *, fresh_squad=False):
         self.fresh_squad = fresh_squad
@@ -380,7 +386,10 @@ class DecisionEngine:
         self._evaluations[key] = result
         return result
 
-    def candidate(self, moves, baseline):
+    def candidate(self, moves, baseline, *, transfer_week=None):
+        if transfer_week is not None and transfer_week not in self.weeks:
+            return None
+        delay = self.weeks.index(transfer_week) if transfer_week else 0
         outgoing = [out for out, _ in moves]
         incoming = [new for _, new in moves]
         if len(set(outgoing)) != len(moves) or len(set(incoming)) != len(moves):
@@ -415,18 +424,24 @@ class DecisionEngine:
             replace_lineup(self.planned_lineup, moves) if self.planned_lineup else {}
         )
         projection = self.evaluate(ids, lineup=lineup)
-        hits = (
-            0
-            if not moves
-            else (
-                4 * max(0, len(moves) - data["free_transfers"])
-                if data["free_transfers"] is not None
-                else None
-            )
-        )
+        free = data["free_transfers"]
+        if delay:
+            weekly = {
+                w: (baseline if w < transfer_week else projection)["weekly_points"][w]
+                for w in self.weeks
+            }
+            projection = {
+                "weekly_points": weekly,
+                "lineups": baseline["lineups"][:delay] + projection["lineups"][delay:],
+                "points": sum(weekly.values()),
+            }
+            if free is not None:
+                free = min(5, free + delay)
+        hits = transfer_hit(len(moves), free)
         gross = projection["points"] - baseline["points"]
         first_points = projection["weekly_points"][self.weeks[0]]
         first_hold = baseline["weekly_points"][self.weeks[0]]
+        first_hit = 0 if delay else hits
         net = gross - (hits if hits is not None else 4 * len(moves))
         unknown = []
         if not data["confirmed"]:
@@ -467,7 +482,9 @@ class DecisionEngine:
             net + (-0.25 if data["strategy"] == "protect" else 0.25) * risk_change
         )
         return {
-            "key": ",".join(f"{out}:{new}" for out, new in sorted(moves)) or "hold",
+            "key": (",".join(f"{out}:{new}" for out, new in sorted(moves)) or "hold")
+            + (f"@{transfer_week}" if delay else ""),
+            "deferred_week": transfer_week if delay else None,
             "moves": [
                 {
                     "out": out,
@@ -493,10 +510,16 @@ class DecisionEngine:
             ),
             "immediate": {
                 "gameweek": self.weeks[0],
-                "points": round(first_points - hits, 1) if hits is not None else None,
+                "points": (
+                    round(first_points - first_hit, 1)
+                    if first_hit is not None
+                    else None
+                ),
                 "hold_points": round(first_hold, 1),
                 "net_gain": (
-                    first_points - first_hold - hits if hits is not None else None
+                    first_points - first_hold - first_hit
+                    if first_hit is not None
+                    else None
                 ),
             },
             "gross_gain": round(gross, 1),
@@ -508,6 +531,11 @@ class DecisionEngine:
             "spread": round(spread, 1),
             "relative_risk_change": round(risk_change, 1),
             "hits": hits,
+            "free_after_window": (
+                min(5, max(0, free - len(moves)) + len(self.weeks) - 1 - delay)
+                if free is not None
+                else None
+            ),
             "bank_after": (
                 round((bank + sale_value - purchase) / 10, 1)
                 if bank is not None
@@ -517,7 +545,9 @@ class DecisionEngine:
             "unknown": unknown,
             "confirmed": not unknown,
             "free_next": (
-                min(5, max(0, data["free_transfers"] - len(moves)) + 1)
+                min(
+                    5, max(0, data["free_transfers"] - (0 if delay else len(moves))) + 1
+                )
                 if data["free_transfers"] is not None
                 else None
             ),
@@ -539,6 +569,7 @@ class DecisionEngine:
     def options(self, baseline):
         opportunities = []
         owned = set(self.ids)
+        club_counts = Counter(self.players[pid]["team"] for pid in owned)
         for out in self.ids:
             pool = [
                 pid
@@ -590,6 +621,28 @@ class DecisionEngine:
                 )
                 if legal_immediate is not None:
                     selected.append(legal_immediate)
+                # A poor opening fixture can keep a later signing off both shortlists.
+                affordable = [
+                    pid
+                    for pid in pool
+                    if self.players[pid].get("now_cost", 0) <= ceiling
+                    and (
+                        self.players[pid]["team"] == self.players[out]["team"]
+                        or club_counts[self.players[pid]["team"]] < 3
+                    )
+                ]
+                if affordable:
+                    for offset in range(1, len(self.weeks)):
+                        remaining = self.weeks[offset:]
+                        selected.append(
+                            max(
+                                affordable,
+                                key=lambda pid: (
+                                    sum(self.projections[pid][w] for w in remaining),
+                                    -pid,
+                                ),
+                            )
+                        )
             for incoming in dict.fromkeys(selected):
                 opportunities.append((out, incoming))
         choices = [self.candidate([move], baseline) for move in opportunities]
@@ -649,6 +702,63 @@ class DecisionEngine:
                     continue
                 add(choice)
         return result
+
+    def compare_transfer_dates(self, choices, baseline, best):
+        """Rank rolling to a later deadline against buying now and holding."""
+        free = self.inputs_used["free_transfers"]
+        if free is None or len(self.weeks) < 2:
+            return best, None
+        protect = (
+            self.inputs_used["strategy"] == "protect" and self._rival_weights is None
+        )
+        for choice in choices:
+            moves = [(m["out"], m["in"]) for m in choice["moves"]]
+            projected = self.evaluate(choice["ids"], lineup=choice["lineup"])
+            gain = 0.0
+            for offset in range(len(self.weeks) - 1, 0, -1):
+                week = self.weeks[offset]
+                gain += (
+                    projected["weekly_points"][week] - baseline["weekly_points"][week]
+                )
+                hit = transfer_hit(len(moves), min(5, free + offset))
+                net = gain - hit
+                # With no rival, protecting can only reduce the ranking score.
+                if round(net, 1) <= 0 or (protect and net < best["objective"] - 1e-9):
+                    continue
+                timed = self.candidate(moves, baseline, transfer_week=week)
+                if timed["objective"] <= 0:
+                    continue
+                if self.timing_rank(timed) > self.timing_rank(best):
+                    best = timed
+        if not best["moves"]:
+            return best, None
+        moves = [(m["out"], m["in"]) for m in best["moves"]]
+        now = self.candidate(moves, baseline)
+        later = (
+            best
+            if best.get("deferred_week")
+            else max(
+                (
+                    self.candidate(moves, baseline, transfer_week=w)
+                    for w in self.weeks[1:]
+                ),
+                key=self.timing_rank,
+            )
+        )
+        return best, {
+            "now_gain": now["net_gain"],
+            "later_week": later["deferred_week"],
+            "later_gain": later["net_gain"],
+        }
+
+    @staticmethod
+    def timing_rank(option):
+        return (
+            round(option["objective"], 9),
+            -len(option["moves"]),
+            option["free_after_window"] or 0,
+            option.get("deferred_week") or 0,
+        )
 
     def rival_context(self, data, baseline):
         memberships = self.user.customminileagues.filter(
@@ -869,15 +979,17 @@ class DecisionEngine:
         return outlooks
 
     def weekly_comparison(self, choice, baseline):
-        """Charge this deadline's hit once, in the first gameweek."""
+        """Use the original lineup until the transfer and charge its hit once."""
         comparison, cumulative = [], 0.0
         projected = self.evaluate(choice["ids"], lineup=choice.get("lineup", {}))[
             "weekly_points"
         ]
-        for index, line in enumerate(choice["lineups"]):
+        transfer_week = choice.get("deferred_week") or self.weeks[0]
+        for line in choice["lineups"]:
             week = line["gameweek"]
-            points, hold_points = projected[week], baseline["weekly_points"][week]
-            hit = choice["hits"] if index == 0 else 0
+            hold_points = baseline["weekly_points"][week]
+            points = hold_points if week < transfer_week else projected[week]
+            hit = choice["hits"] if week == transfer_week else 0
             gain = points - hold_points - (hit or 0)
             cumulative += gain
             comparison.append(
@@ -998,7 +1110,8 @@ class DecisionEngine:
             and choice["net_gain"] > 0
             and choice["objective"] > 0
         ]
-        best = qualified[0] if qualified else hold
+        best = max(qualified, key=self.timing_rank, default=hold)
+        best, timing = self.compare_transfer_dates(choices, baseline, best)
         immediate_choices = [
             choice
             for choice in choices
@@ -1108,6 +1221,7 @@ class DecisionEngine:
             "baseline": hold,
             "benchmarks": {week: self.best_xi(week) for week in self.weeks},
             "best": best,
+            "transfer_timing": timing,
             "short_term": short_term,
             "short_term_is_separate": all(
                 short_term["key"] != choice["key"] for choice in scenarios

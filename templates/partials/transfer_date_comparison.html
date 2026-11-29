@@ -1,0 +1,7 @@
+{% if report.transfer_timing %}
+<p class="planner-next-note">At today’s prices, the projected gain over holding through GW{{ report.end_gameweek }} is
+  <strong>{{ report.transfer_timing.now_gain|floatformat:1 }} pts</strong> if you buy now,
+  <strong>{{ report.transfer_timing.later_gain|floatformat:1 }} pts</strong> if you buy for GW{{ report.transfer_timing.later_week }}.
+  {% if report.best.deferred_week %}Recheck prices and team news before buying.{% endif %}
+</p>
+{% endif %}

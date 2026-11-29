@@ -58,7 +58,10 @@ def review_decisions(api=None):
             continue
         gross = sum(value["plan"] - value["hold"] for value in weeks.values())
         complete = len(weeks) == len(report["weeks"])
-        net = gross - chosen["hits"] if chosen["hits"] is not None else None
+        purchase_week = chosen.get("deferred_week")
+        cost_due = not purchase_week or max(map(int, weeks)) >= purchase_week
+        cost = chosen["hits"] if cost_due else 0
+        net = gross - cost if cost is not None else None
         record.outcomes = {
             "weeks": weeks,
             "completed": len(weeks),

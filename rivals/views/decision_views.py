@@ -72,7 +72,11 @@ def outlook_context(engine, report, manual=None):
     if not option:
         chosen = saved.snapshot.get("chosen", {})
         moves = [(move["out"], move["in"]) for move in chosen.get("moves", [])]
-        option = engine.candidate(moves, engine.evaluate(engine.ids))
+        option = engine.candidate(
+            moves,
+            engine.evaluate(engine.ids),
+            transfer_week=chosen.get("deferred_week"),
+        )
         if not option:
             return {
                 "route_warning": "Your saved route no longer fits the current squad or budget. Revise it in the planner."
@@ -81,19 +85,23 @@ def outlook_context(engine, report, manual=None):
     scale = max((abs(w["net_gain"] or 0) for w in weekly), default=0) or 1
     for week in weekly:
         week["width"] = round(100 * abs(week["net_gain"] or 0) / scale)
+    ids = option["ids"]
+    lineup = option["lineups"][0]
+    if option.get("deferred_week"):
+        ids = list(dict.fromkeys([*engine.ids, *ids]))
+    else:
+        lineup = replace_lineup(lineup, [(m["in"], m["out"]) for m in option["moves"]])
     return {
         "route_lineup_form": LineupInputForm(
             engine=engine,
             auto_id="route_lineup_%s",
-            initial_lineup=replace_lineup(
-                option["lineups"][0], [(m["in"], m["out"]) for m in option["moves"]]
-            ),
+            initial_lineup=lineup,
         ),
         "gain_weeks": weekly,
         "outlook_route": option,
         "saved_outlook": not manual,
         "route_weeks": planner_pitch_weeks(
-            report, option, engine.player_forecasts(option["ids"])
+            report, option, engine.player_forecasts(ids)
         ),
     }
 
@@ -552,7 +560,11 @@ def select_decision(request, decision_id):
             raise ValueError("Choose a plan for the upcoming deadline.")
         engine.prepare(engine.inputs())
         moves = [(m["out"], m["in"]) for m in record.snapshot["chosen"]["moves"]]
-        if not engine.candidate(moves, engine.evaluate(engine.ids)):
+        if not engine.candidate(
+            moves,
+            engine.evaluate(engine.ids),
+            transfer_week=record.snapshot["chosen"].get("deferred_week"),
+        ):
             raise ValueError("This route no longer fits your squad or budget.")
         activate_record(record)
         messages.success(request, "Your outlook now uses this saved plan.")

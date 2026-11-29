@@ -1,6 +1,6 @@
 {% if report.best.immediate %}
 <div class="decision-points" style="margin:16px 0 20px;">
-  <h3 style="margin:0 0 10px;font-size:18px;line-height:1.4;">{% if report.best.moves %}Suggested route{% else %}Hold / roll{% endif %}</h3>
+  <h3 style="margin:0 0 10px;font-size:18px;line-height:1.4;">{% if report.best.moves %}Suggested route{% if report.best.deferred_week %} · Roll now and buy for GW{{ report.best.deferred_week }}{% endif %}{% else %}Hold / roll{% endif %}</h3>
   {% if report.best.moves %}<p style="margin:0 0 14px;font-size:16px;font-weight:700;line-height:1.6;">{% for move in report.best.moves %}{{ move.out_name }} → {{ move.in_name }}{% if not forloop.last %}; {% endif %}{% endfor %}</p>{% endif %}
   {% include "partials/decision_points_table.html" %}
   {% include "partials/decision_points_notes.html" %}

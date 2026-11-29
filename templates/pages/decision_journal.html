@@ -15,7 +15,7 @@
   {% for decision in decisions %}
   <article class="app-panel journal-card bg-white border border-gray-200" aria-labelledby="decision-{{ decision.pk }}">
     <header class="journal-card-heading">
-      <div><p class="lineup-eyebrow">{{ decision.season }} · Saved {{ decision.created_at|date:"j M Y" }}</p><h2 id="decision-{{ decision.pk }}">GW{{ decision.gameweek }} <span>· {% if decision.snapshot.chosen.moves %}Transfer plan{% else %}Hold / roll{% endif %}</span></h2></div>
+      <div><p class="lineup-eyebrow">{{ decision.season }} · Saved {{ decision.created_at|date:"j M Y" }}</p><h2 id="decision-{{ decision.pk }}">GW{{ decision.gameweek }} <span>· {% if decision.snapshot.chosen.deferred_week %}Roll now · Buy for GW{{ decision.snapshot.chosen.deferred_week }}{% elif decision.snapshot.chosen.moves %}Transfer plan{% else %}Hold / roll{% endif %}</span></h2></div>
       <span class="journal-status journal-status--{{ decision.status }}">{{ decision.get_status_display }}</span>
     </header>
     <div class="journal-card-body">

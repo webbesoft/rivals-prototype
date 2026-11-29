@@ -1,7 +1,7 @@
 # Decision engine and forecast evaluation
 
 Updated 24 November 2026. The deployment default uses `heuristic-v1` player forecasts
-inside planner `decision-v10-planned-lineup`. The default formula is documented in
+inside planner `decision-v11-transfer-timing`. The default formula is documented in
 [How gameweek predicted scores work](gameweek-predictions.md). The component
 revision runs as `decision-v12-calibrated` in shadow mode, alongside original
 `decision-v11` and a fixture-only control. The offline ridge variant remains
@@ -55,7 +55,7 @@ The record contains the complete raw bootstrap snapshot (including events,
 availability and `ep_next`), fixtures, teams, recent histories, source capture time,
 actual deadline, model-version identities, predictions and exact selected XI/captain
 for each model. Shadow player-model identities are separate from the default
-planner's `decision-v10-planned-lineup` identity; they cannot alter the manager's
+planner's `decision-v11-transfer-timing` identity; they cannot alter the manager's
 active plan. The record retains per-model component breakdowns, the full fitted
 v12 artifact, minutes-source
 fallback and variance proxy. Each capture also freezes per-player usable-history

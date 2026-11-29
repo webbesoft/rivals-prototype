@@ -24,6 +24,8 @@ def evidence_for(report):
     horizon = report["horizon"]
     if best["moves"]:
         title = "; ".join(f'{m["out_name"]} → {m["in_name"]}' for m in best["moves"])
+        if best.get("deferred_week"):
+            title = f'Roll now and buy for GW{best["deferred_week"]} · {title}'
         detail = (
             f'An estimated {best["net_gain"]:+.1f} points versus holding over {horizon} gameweeks, '
             f'after a {best["hits"]}-point hit. Estimated bank remaining: £{best["bank_after"]:.1f}m.'
@@ -40,7 +42,9 @@ def evidence_for(report):
             f'({immediate["net_gain"]:+.1f} points). The full-window gain covers '
             f'GW{report["gameweek"]}–{end_week}, including this gameweek.'
         )
-        if best["moves"] and immediate["net_gain"] <= 0:
+        if best.get("deferred_week"):
+            detail += " The future purchase assumes current prices and availability."
+        elif best["moves"] and immediate["net_gain"] <= 0:
             detail += (
                 " This is a longer-term move; it has no immediate points advantage."
             )
@@ -129,7 +133,7 @@ def evidence_for(report):
             {
                 "id": "flexibility",
                 "title": "Keep next week's flexibility in view",
-                "detail": f'This route leaves an estimated {best["free_next"]} free transfers next gameweek under the normal allowance. The forecast assumes no later moves or chips.',
+                "detail": f'This route leaves an estimated {best["free_next"]} free transfers at the start of next gameweek under the normal allowance. The forecast assumes only the displayed transfers and no chips.',
             }
         )
     if best["moves"]:

@@ -1,6 +1,6 @@
 # How gameweek predicted scores work
 
-Updated: 24 November 2026. Planner model: `decision-v10-planned-lineup`; shared player model: `heuristic-v1`.
+Updated: 24 November 2026. Planner model: `decision-v11-transfer-timing`; shared player model: `heuristic-v1`.
 
 For saved experiments, the component challenger, backtest commands and rollout criteria,
 see [Decision engine and forecast evaluation](decision-engine.md). This file is the
