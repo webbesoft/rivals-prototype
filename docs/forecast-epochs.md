@@ -35,6 +35,10 @@ The first local study origin captured 674 players for GW13–18. Replaying its f
 
 ### Running the study
 
+Set `FPL_PLAYER_MODEL=reviewed` to use Decision v12 while the study collects evidence. After reviewing a qualifying live report, run `python manage.py promote_forecast_study --season 2026/27`. The command rechecks the criteria and records the decision for that season, model fingerprint and policy.
+
+After approval, the planner, Best XI, captain estimates and transfer comparisons use the combined forecast for the next gameweek. The registered accuracy test covers that horizon. Later gameweeks use v12, as do weeks with a changed schedule and players whose club or availability has changed since capture. Web and worker processes read the model setting at startup.
+
 Apply migration `rivals.0029` and run the normal FPL worker. Its study jobs freeze GW+1 through GW+6, collect free source observations, and score final fixture results as player histories arrive. The live report identifies which origins match the registered fingerprint, pending targets, club history coverage, benchmark coverage and the outstanding promotion gates. The comparison requires ten completed live gameweeks under one policy and model fingerprint. A positive verdict opens a rollout review.
 
 ```sh

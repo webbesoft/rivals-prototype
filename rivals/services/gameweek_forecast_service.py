@@ -210,6 +210,17 @@ def publish_forecast(prepared, *, publication_guard=None, version=EXPERIMENT_VER
         "predictions": prepared["predictions"],
         "selections": prepared["selections"],
     }
+    # Web readers need only the registered next-week scores from the study archive.
+    from .reviewed_player_forecast import VERSION as STUDY_VERSION, planner_projection
+
+    if (
+        version == STUDY_VERSION
+        and prepared["predictions"].get("format") == "zlib-json-v1"
+    ):
+        values["predictions"] = {
+            **prepared["predictions"],
+            "planner": planner_projection(frame, prepared["predictions"]),
+        }
     try:
         # Outermost publication: a caller cannot postpone this commit in its own
         # transaction. Recheck after lock acquisition/writes, immediately before

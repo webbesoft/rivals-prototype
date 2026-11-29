@@ -56,6 +56,7 @@ class LandingDataService:
             context["scoring_gameweek"],
             teams=bootstrap.get("teams", []),
             season=context["season"],
+            decision_gameweek=context["decision_gameweek"],
         )
         cache_key = f"landing_best_xi_shared_v4_{forecast.cache_identity}"
         cached = cache.get(cache_key)
@@ -133,6 +134,7 @@ class LandingDataService:
                 context["scoring_gameweek"],
                 teams=bootstrap.get("teams", []),
                 season=context["season"],
+                decision_gameweek=context["decision_gameweek"],
             )
         return self._points_forecast.points(player["id"], context["decision_gameweek"])
 
@@ -153,7 +155,9 @@ class LandingDataService:
     def get_top_captain_picks(self, limit: int = 5) -> List[Dict]:
         """Get the most captained players this gameweek."""
         cache_key = f"landing_captain_picks_{limit}_{active_model_identity()}"
-        cached = cache.get(cache_key)
+        # Reviewed captain scores can change on each capture or rollout decision.
+        use_cache = active_model_name() != "reviewed"
+        cached = cache.get(cache_key) if use_cache else None
         if cached:
             return cached
 
@@ -179,7 +183,8 @@ class LandingDataService:
             for player in sorted_players
         ]
 
-        cache.set(cache_key, captain_picks, self.cache_timeout)
+        if use_cache:
+            cache.set(cache_key, captain_picks, self.cache_timeout)
         return captain_picks
 
     def get_transfer_trends(self, limit: int = 5) -> Dict[str, List[Dict]]:

@@ -191,7 +191,7 @@ class TeamAnalysisService:
             return 0.0
         if (
             self._points_forecast is None
-            or self._points_forecast.version != active_model_name()
+            or self._points_forecast.configured_model != active_model_name()
             or player["id"] not in self._points_forecast.players
         ):
             context = GameweekContextService.derive(self.events)
@@ -203,6 +203,7 @@ class TeamAnalysisService:
                 self.current_gw,
                 teams=self.teams.values(),
                 season=context["season"],
+                decision_gameweek=self.decision_gw,
             )
         forecast = self._points_forecast
         return sum(
@@ -667,7 +668,7 @@ class TeamAnalysisService:
             season=context["season"], gameweek=context["scoring_gameweek"]
         ).aggregate(latest=Max("updated_at"))["latest"]
         stamp = (
-            active_cache_stamp(context["season"]),
+            active_cache_stamp(context["season"], context["decision_gameweek"]),
             context["season"],
             context["scoring_gameweek"],
             context["decision_gameweek"],

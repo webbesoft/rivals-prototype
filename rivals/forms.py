@@ -257,6 +257,7 @@ class DecisionInputForm(PlanningInputForm):
             engine.context["scoring_gameweek"],
             teams=engine.bootstrap.get("teams", []),
             season=engine.context["season"],
+            decision_gameweek=engine.context["decision_gameweek"],
         ).project(weeks)
         self.transfer_players = sorted(
             [

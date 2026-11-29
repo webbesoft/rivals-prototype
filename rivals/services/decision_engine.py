@@ -254,6 +254,7 @@ class DecisionEngine:
             self.context["scoring_gameweek"],
             teams=self.bootstrap.get("teams", []),
             season=self.context["season"],
+            decision_gameweek=self.context["decision_gameweek"],
         )
         self.projections = self.forecast.project(self.weeks)
         self.risk = {pid: self.forecast.risk(pid) for pid in self.players}
