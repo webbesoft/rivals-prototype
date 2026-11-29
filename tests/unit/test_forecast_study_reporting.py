@@ -1,17 +1,20 @@
 import json
 from datetime import timedelta
 from io import StringIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from django.core.management import call_command
 
-from rivals.models import ForecastObservation, GameweekForecast
-from rivals.services.forecast_study import markets, worker
+from rivals.models import ForecastObservation, GameweekForecast, SyncState
+from rivals.services.achievement_service import publish_events
+from rivals.services.forecast_study import markets, report as study_report, worker
 from rivals.services.forecast_study.engine import VERSION, REFERENCE, freeze, predict
 from rivals.services.forecast_study.evaluation import score_week, summarize
 from rivals.services.forecast_study.report import database_report
 from rivals.services.gameweek_forecast_service import prepare_forecast, publish_forecast
+from rivals.services.refresh_service import enqueue_refresh
+from rivals.tasks import refresh_resource
 from tests.unit.test_forecast_evaluation import NOW, bootstrap, frame
 
 
@@ -83,15 +86,42 @@ def test_double_rest_and_on_pitch_clean_sheet():
 @pytest.mark.django_db
 def test_capture_export_and_later_news_leave_frozen_predictions_intact(tmp_path):
     f = frame()
+    f["deadline"] = (NOW + timedelta(hours=1)).isoformat()
+    for fixture in f["fixtures"]:
+        fixture["kickoff_time"] = (NOW + timedelta(hours=2)).isoformat()
+    f["fixtures"].append(dict(f["fixtures"][0], id=99, event=12))
     source = bootstrap(f)
+    context = {"season": f["season"], "decision_gameweek": 11}
+
+    def refresh():
+        assert enqueue_refresh("forecast_study")
+        state = SyncState.objects.get(key="forecast_study")
+        refresh_resource.now(state.key, state.generation)
+
+    SyncState.objects.create(
+        key="context", payload={"events": source["events"]}, last_success_at=NOW
+    )
+    ForecastObservation.objects.create(
+        season=f["season"],
+        kind="market",
+        identity="quote",
+        observed_at=NOW,
+        data={
+            "fixture": 1,
+            "kickoff_time": f["fixtures"][0]["kickoff_time"],
+            "prices": [2, 3, 4, 2, 2],
+        },
+    )
     with patch("django.utils.timezone.now", return_value=NOW):
+        refresh()
+        assert SyncState.objects.get(key="forecast_study").last_success_at is None
         assert publish_forecast(prepare_forecast(source, f["fixtures"]))
-        assert worker.capture({"season": f["season"], "decision_gameweek": 11})
+        refresh()
     record = GameweekForecast.objects.get(version=VERSION)
     baseline = worker.unpack(record.predictions)
     player = f["players"][0]
     fixture = next(v for v in f["fixtures"] if v["team_h"] == player["team"])
-    with patch("django.utils.timezone.now", return_value=NOW + timedelta(minutes=1)):
+    with patch("django.utils.timezone.now", return_value=NOW + timedelta(minutes=5)):
         call_command(
             "record_forecast_news",
             season=f["season"],
@@ -101,22 +131,56 @@ def test_capture_export_and_later_news_leave_frozen_predictions_intact(tmp_path)
             source="club update",
             stdout=StringIO(),
         )
-        assert worker.capture({"season": f["season"], "decision_gameweek": 11})
+    with patch("django.utils.timezone.now", return_value=NOW + timedelta(minutes=10)):
+        refresh()
     record.refresh_from_db()
     later = worker.unpack(record.predictions)
     assert baseline["11"]["scores"]["combined"] == later["11"]["scores"]["combined"]
     assert later["11"]["scores"]["with-news"]["1"] == 0
     assert later["11"]["scores"]["combined"]["1"] > 0
     with patch("django.utils.timezone.now", return_value=record.deadline):
-        assert not worker.capture({"season": f["season"], "decision_gameweek": 11})
-    ForecastObservation.objects.create(
-        season=f["season"],
-        kind="results",
-        identity="11",
-        observed_at=record.deadline + timedelta(days=3),
-        data={"actual": f["actual"], "fixtures": {}},
-    )
-    report = database_report(f["season"])
+        assert not worker.capture(context)
+    events = [{"id": 11, "finished": True, "data_checked": True}]
+    fixtures = [dict(v, finished=(v["event"] == 11)) for v in f["fixtures"]]
+    api = Mock()
+    api.fetch_gameweek_live.return_value = {
+        "elements": [
+            {"id": pid, "stats": {"total_points": points}}
+            for pid, points in f["actual"].items()
+        ]
+    }
+    with patch(
+        "django.utils.timezone.now", return_value=record.deadline + timedelta(days=3)
+    ):
+        publish_events(f["season"], events)
+        fixtures[0]["finished"] = False
+        assert (
+            worker.collect_labels(
+                api, {"events": events}, f["season"], fixtures=fixtures
+            )
+            == 0
+        )
+        assert not ForecastObservation.objects.filter(kind="results").exists()
+        assert database_report(f["season"])["completed_primary_weeks"] == 0
+        fixtures[0]["finished"] = True
+        assert (
+            worker.collect_labels(
+                api, {"events": events}, f["season"], fixtures=fixtures
+            )
+            == 1
+        )
+    with (
+        patch.object(
+            study_report, "promotion_policy", wraps=study_report.promotion_policy
+        ) as load,
+        patch(
+            "rivals.services.forecast_study.evaluation.promotion_policy",
+            side_effect=AssertionError("policy reloaded"),
+        ),
+    ):
+        report = database_report(f["season"])
+        load.assert_called_once_with(VERSION)
+    assert report["policy_hash"] == record.inputs["promotion_policy"]["sha256"]
     assert report["completed_primary_weeks"] == 1 and len(report["pending"]) == 5
     path = tmp_path / "frames.json"
     call_command(
@@ -126,7 +190,110 @@ def test_capture_export_and_later_news_leave_frozen_predictions_intact(tmp_path)
         stdout=StringIO(),
     )
     exported = json.loads(path.read_text())[0]
-    assert (
-        predict(freeze(exported, exported["observations"]))["11"]["scores"]
-        == later["11"]["scores"]
+    assert later["11"]["scores"]["market"]
+
+    def replay(frozen):
+        predictions = predict(frozen)
+        assert {w: row["scores"] for w, row in predictions.items()} == {
+            w: row["scores"] for w, row in later.items()
+        }
+        assert {w: row["fixtures"] for w, row in predictions.items()} == {
+            w: row["fixtures"] for w, row in later.items()
+        }
+        return predictions
+
+    with patch.object(study_report, "predict", side_effect=replay):
+        assert study_report.archive_report([exported])["completed_primary_weeks"] == 1
+
+
+def test_archive_selects_latest_market_before_validating_its_prices():
+    f = frame()
+    fixture = f["fixtures"][0]
+    fixture["kickoff_time"] = f["deadline"]
+    quote = dict(kind="market", fixture=fixture["id"], kickoff_time=f["deadline"])
+    f["observations"] = [
+        dict(quote, observed_at=(NOW - timedelta(minutes=1)).isoformat(), prices=[2]),
+        dict(quote, observed_at=NOW.isoformat(), prices=[2, 3, 4, 2, 2]),
+    ]
+    assert study_report.archive_report([f])["horizons"]["1"]["market_fixtures"] == 1
+    with pytest.raises(ValueError, match="Incomplete"):
+        study_report.archive_report([dict(f, observations=f["observations"][:1])])
+
+
+@pytest.mark.django_db
+def test_export_failure_preserves_previous_file(tmp_path):
+    path = tmp_path / "archive.json"
+    path.write_text("previous")
+    with patch.object(
+        study_report, "export_frames", return_value=iter([{}, {"x": float("nan")}])
+    ):
+        with pytest.raises(ValueError):
+            call_command(
+                "report_forecasts", experiment_version=VERSION, export=str(path)
+            )
+    assert list(tmp_path.iterdir()) == [path]
+    assert path.read_text() == "previous"
+
+
+def test_study_uses_one_policy_for_pools_and_strict_gates():
+    f = frame()
+    frozen = freeze(f)
+    policy = dict(
+        study_report.promotion_policy(VERSION),
+        primary_top_k=3,
+        sensitivity_top_k=[1, 5],
     )
+    scores = {str(p["id"]): 2.0 for p in f["players"]}
+    weekly = predict(frozen)["11"]
+    for name, predictions in weekly["scores"].items():
+        if predictions:
+            weekly["scores"][name] = scores
+    weekly["scores"][REFERENCE] = dict.fromkeys(scores, 4.0)
+    outcome = {"actual": dict.fromkeys(scores, 2)}
+    week = score_week(frozen, weekly, 11, outcome, policy=policy)
+    weeks = [week, dict(week, target=12, origin=12)]
+    report = summarize(weeks, live=True, policy=policy)
+    assert report["horizons"]["1"]["pairs"][f"combined vs {REFERENCE}"]["n"] == 6
+    assert {k: v["n"] for k, v in report["sensitivity"].items()} == {"1": 2, "5": 10}
+    assert report["gates"]["rmse"]
+    for key in [
+        "primary_mean_weekly_difference_upper_bound_exclusive",
+        "primary_interval_upper_bound_exclusive",
+    ]:
+        assert not summarize(weeks, live=True, policy={**policy, key: -2})["gates"][
+            "rmse"
+        ]
+
+
+def test_backtest_requires_registered_cutoff_and_completed_week_per_season(tmp_path):
+    from django.core.management.base import CommandError
+
+    f = frame()
+    season = f["season"]
+    path, output = tmp_path / "frames.json", tmp_path / "report.json"
+    options = {
+        "holdout_seasons": [season, season],
+        "study": True,
+        "output": str(output),
+        "stdout": StringIO(),
+    }
+    path.write_text(json.dumps([f, dict(f, season="2025/26", actual={})]))
+    with pytest.raises(CommandError, match="top-k 40"):
+        call_command("backtest_forecasts", snapshots=str(path), top_k=3, **options)
+    with pytest.raises(CommandError, match="2025/26"):
+        call_command(
+            "backtest_forecasts",
+            snapshots=str(path),
+            **{**options, "holdout_seasons": [season, "2025/26"]},
+        )
+    assert not output.exists()
+    call_command("backtest_forecasts", snapshots=str(path), top_k=40, **options)
+    snapshot = json.loads(output.read_text())
+    assert snapshot["completed_primary_weeks"] == 1
+    with patch(
+        "rivals.management.commands.backtest_forecasts.vaastav_frames", return_value=[f]
+    ) as load:
+        call_command("backtest_forecasts", vaastav_root=str(tmp_path), **options)
+    load.assert_called_once()
+    assert json.loads(output.read_text()) == snapshot
+    assert "top 40" in options["stdout"].getvalue()

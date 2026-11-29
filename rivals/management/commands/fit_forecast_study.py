@@ -22,9 +22,14 @@ class Command(BaseCommand):
         }
         if len(set(p.resolve() for p in paths.values())) != len(paths):
             raise CommandError("Seasons require distinct sources")
+        output = options["output"]
+        if any(
+            output.resolve() == path.resolve()
+            or (output.exists() and path.exists() and output.samefile(path))
+            for path in paths.values()
+        ):
+            raise CommandError("Output must be separate from every input CSV")
         result = fit_team_goals(
             paths["2022"], paths["2023"], {k: p for k, p in paths.items() if k > "2023"}
         )
-        options["output"].write_text(
-            json.dumps(result, indent=2, allow_nan=False) + "\n"
-        )
+        output.write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")

@@ -1,4 +1,4 @@
-from copy import deepcopy
+import math
 
 import pytest
 
@@ -30,7 +30,11 @@ def test_cutoff_and_complete_history_are_shared():
         for i in range(1, 11)
     ]
     f["histories"] = {
-        1: rows + [dict(rows[0], fixture=1), dict(rows[0], kickoff_time=f["deadline"])]
+        1: rows
+        + [
+            dict(rows[0], fixture=1),
+            dict(rows[0], fixture=999, kickoff_time=f["deadline"]),
+        ]
     }
     frozen = freeze(f)
     assert frozen["histories"]["1"] == rows
@@ -131,3 +135,192 @@ def test_bonus_ties_and_dc_thresholds_are_fixture_specific():
     }
     cells = train(f, players)[0]
     assert [cells[pos, (2, 0)] for pos in (2, 3, 4)] == [[1, 1], [0, 1], [1, 1]]
+
+
+def test_team_stage_clean_sheets_weight_eligible_minutes():
+    f = frame()
+    f["histories"] = {
+        str(pid): [
+            dict(fixture=100 + i, kickoff_time=f"2026-10-0{i+1}T12:00:00Z", minutes=m)
+            for i, m in enumerate(minutes)
+        ]
+        for pid, minutes in [(1, [60, 80]), (2, [90]), (3, [59])]
+    }
+    weekly = predict(freeze(f))["11"]
+    for pid, expected in [
+        (
+            1,
+            lambda mu: (0.75 * math.exp(-mu * 60 / 90) + math.exp(-mu * 80 / 90))
+            / 1.75,
+        ),
+        (2, lambda mu: math.exp(-mu)),
+        (3, lambda mu: 0),
+    ]:
+        leg = weekly["fixtures"][str(1 + pid % 5)]
+        mu = leg["teams"]["venue"]["goals"][1]
+        assert leg["models"]["venue"][str(pid)]["clean_sheet"] == pytest.approx(
+            expected(mu)
+        )
+
+
+def test_zero_open_play_still_assigns_the_reserved_portion():
+    from rivals.services.forecast_study.set_pieces import redistribute
+
+    players = {"1": {}, "2": {"penalties_order": 1}}
+    rows = {"1": {"minutes": 90, "goals": 1}, "2": {"minutes": 90, "goals": 0}}
+    redistribute(
+        list(rows),
+        rows,
+        players,
+        {"1": {"penalty": 1}},
+        "goals",
+        "penalties_order",
+        "penalty",
+        0.8,
+    )
+    assert [r["goals"] for r in rows.values()] == pytest.approx([0.2, 0.8])
+
+
+def test_penalty_and_direct_takers_keep_distinct_parts_of_original_budget():
+    from rivals.services.forecast_study.set_pieces import redistribute
+
+    rows = {
+        pid: {"minutes": 90, "goals": goals}
+        for pid, goals in zip("123", [0.3, 0.2, 0.5])
+    }
+    players = {"1": {"penalties_order": 1}, "2": {"direct_freekicks_order": 1}, "3": {}}
+    for direct, expected in [(0.2, [0.4, 0.2, 0.4]), (0.9, [0.4, 0.6, 0])]:
+        for pid, value in zip(rows, [0.3, 0.2, 0.5]):
+            rows[pid]["goals"] = value
+        redistribute(
+            rows,
+            rows,
+            players,
+            {"1": {"penalty": 1}, "2": {"direct": 1}},
+            "goals",
+            "penalties_order",
+            "penalty",
+            0.4,
+            ("direct_freekicks_order", "direct", direct),
+        )
+        assert [r["goals"] for r in rows.values()] == pytest.approx(expected)
+
+
+def test_fit_rejects_input_aliases_and_hashes_the_bytes_it_parses(
+    tmp_path, monkeypatch
+):
+    import hashlib
+    import json
+    from pathlib import Path
+    from django.core.management import call_command, CommandError
+
+    paths = [tmp_path / f"{year}.csv" for year in (2022, 2023, 2024)]
+    for year, path in zip((2022, 2023, 2024), paths):
+        header = "GW,kickoff_time,fixture,team,was_home,minutes,team_h_score,team_a_score,own_goals"
+        kickoff = f"{year}-10-01T12:00:00Z"
+        path.write_text(
+            f"{header}\n1,{kickoff},1,A,true,90,2,1,0\n1,{kickoff},1,B,false,90,2,1,0\n"
+        )
+    output = tmp_path / "params.json"
+    args = (
+        "fit_forecast_study",
+        "--csv-2022",
+        str(paths[0]),
+        "--csv-2023",
+        str(paths[1]),
+        "--csv-2024",
+        str(paths[2]),
+    )
+    for path in paths:
+        alias = tmp_path / f"alias-{path.name}"
+        alias.hardlink_to(path)
+        with pytest.raises(CommandError, match="Output"):
+            call_command(*args, "--output", str(alias))
+    read = Path.read_bytes
+    expected = [hashlib.sha256(read(p)).hexdigest() for p in paths[:2]]
+    reads = []
+
+    def read_once(path):
+        assert path not in reads
+        reads.append(path)
+        snapshot = read(path)
+        path.write_text("replaced during fitting")
+        return snapshot
+
+    monkeypatch.setattr(Path, "read_bytes", read_once)
+    call_command(*args, "--output", str(output))
+    result = json.loads(output.read_text())
+    assert reads == paths
+    assert result["base"] == [2, 1]
+    assert result["source_sha256"] == expected
+
+
+def test_strengths_use_explicit_club_identities_for_completed_lineups():
+    from rivals.services.forecast_study.team_goals import live_strengths
+
+    f = frame()
+    history = {
+        str(i): [
+            dict(
+                fixture=7,
+                minutes=90,
+                expected_goals=0.2,
+                starts=1,
+                was_home=i <= 11,
+                opponent_team=2 if i <= 11 else 1,
+                kickoff_time="2026-11-01T12:00:00Z",
+            )
+        ]
+        for i in range(1, 23)
+    }
+    f["histories"] = history
+    match = {"id": 7, "event": 10, "finished": True, "team_h": 1, "team_a": 2}
+    for fixtures in ([match], [dict(match, team_a=None)], []):
+        strengths = live_strengths(freeze(dict(f, fixtures=fixtures)))
+        assert set(strengths.matches) == {1, 2}
+        assert all(len(rows) == 1 for rows in strengths.matches.values())
+    for rows in history.values():
+        rows[0]["team"] = "Home" if rows[0]["was_home"] else "Away"
+    assert set(live_strengths(freeze(dict(f, fixtures=[]))).matches) == {"Home", "Away"}
+    for rows in history.values():
+        rows[0].pop("team")
+        rows[0].pop("opponent_team")
+    assert not live_strengths(freeze(dict(f, fixtures=[]))).matches
+
+
+def test_bonus_clean_sheets_follow_shared_goal_times_and_played_minutes(monkeypatch):
+    from rivals.services.forecast_study import scoring
+
+    # Exactly one goal per side. With only the clean-sheet BPS coefficient
+    # nonzero, an early substitute can earn it while a full-match player cannot.
+    players = {pid: {"team": 1, "element_type": 2} for pid in ("60", "90", "59")}
+    histories = {pid: [{"starts": 1, "minutes": int(pid)}] for pid in players}
+    rows = {
+        pid: dict(
+            start=1,
+            play=1,
+            minutes=int(pid),
+            goals=0,
+            assists=0,
+            sixty=int(int(pid) >= 60),
+        )
+        for pid in players
+    }
+    monkeypatch.setattr(scoring, "poisson", lambda rng, mean: 1)
+    monkeypatch.setattr(
+        scoring,
+        "distribution",
+        lambda history, pos, starter: [(history[0]["minutes"], 1.0)],
+    )
+    draws = []
+    monkeypatch.setattr(scoring, "awards", lambda scores: draws.append(scores) or {})
+    scoring.match_bonus(
+        {"season": "2026/27", "histories": histories},
+        {"id": 1, "team_h": 1, "team_a": 2},
+        players,
+        rows,
+        [1, 1],
+        {2: ([0, 0, 0, 1, 0], {}, [0])},
+    )
+    assert {s["60"] for s in draws} == {0, 1}
+    assert all(s["59"] == s["90"] == 0 for s in draws)

@@ -37,6 +37,17 @@ def refresh_resource(key, generation):
     state = SyncState.objects.get(key=key)
     try:
         payload = ingest(state)
+        if state.kind == "forecast_study" and not payload["captured"]:
+            SyncState.objects.filter(
+                pk=state.pk, generation=generation, status="running"
+            ).update(
+                status="pending",
+                lease_until=None,
+                failures=0,
+                error="",
+                next_attempt_at=None,
+            )
+            return
         if payload is None:
             # Checkpoint and continuation are separate from successful publication.
             # Queue insertion and lease handoff commit together.
@@ -181,7 +192,11 @@ def ingest(state):
         if state.kind == "forecast_labels":
             return {
                 "reviewed": worker.collect_labels(
-                    api, bootstrap, context["season"], guard
+                    api,
+                    bootstrap,
+                    context["season"],
+                    guard,
+                    fixtures=source.fetch_fixtures_data() or [],
                 )
             }
         return sources.collect(

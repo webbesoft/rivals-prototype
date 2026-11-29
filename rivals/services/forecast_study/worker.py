@@ -14,6 +14,7 @@ from rivals.models import (
     FplSnapshot,
     GameweekForecast,
 )
+from ..gameweek_context_service import GameweekContextService
 from ..gameweek_forecast_service import EXPERIMENT_VERSION, publish_forecast
 from ..calibrated_component_forecast import CalibratedComponentForecast
 from .engine import VERSION, LABEL_FIELDS, fingerprint, freeze, predict
@@ -119,7 +120,7 @@ def capture(context, guard=None):
     )
 
 
-def collect_labels(api, bootstrap, season, guard=None):
+def collect_labels(api, bootstrap, season, guard=None, *, fixtures=None):
     """Merge verified final rows as player histories arrive, including explicit zeroes."""
     origins = GameweekForecast.objects.filter(
         season=season, version=VERSION
@@ -136,9 +137,18 @@ def collect_labels(api, bootstrap, season, guard=None):
             season=season, finished=True, data_checked=True, finalised_at__isnull=False
         ).values_list("gameweek", "finalised_at")
     )
+    if fixtures is None:
+        fixtures = api.fetch_fixtures_data() or []
+    finished_weeks = {f.get("event") for f in fixtures if f.get("finished")} - {
+        f.get("event") for f in fixtures if not f.get("finished")
+    }
     for e in bootstrap.get("events", []):
         week = e["id"]
-        if week not in pools or not (e.get("finished") and e.get("data_checked")):
+        if (
+            week not in pools
+            or week not in finished_weeks
+            or not (e.get("finished") and e.get("data_checked"))
+        ):
             continue
         with transaction.atomic():
             if guard:
@@ -155,10 +165,28 @@ def collect_labels(api, bootstrap, season, guard=None):
         finals[week] = final
     if not finals:
         return 0
+    # A legacy publication can have a checked bootstrap but no durable event timestamp.
+    if finals.keys() - finalised.keys():
+        publication = (
+            FplSnapshot.objects.filter(key="bootstrap", updated_at__lte=boundary)
+            .values_list("updated_at", "payload__events")
+            .first()
+        )
+        if publication:
+            at, events = publication
+            if GameweekContextService.derive(events or [], now=at)["season"] == season:
+                for event in events:
+                    week = event["id"]
+                    if (
+                        week in finals
+                        and event.get("finished")
+                        and event.get("data_checked")
+                    ):
+                        finalised.setdefault(week, min(at, finals[week].observed_at))
     # Scan each newly published player history once across all eligible weeks.
     since = {}
     for week, final in finals.items():
-        start = finalised.get(week, final.observed_at)
+        start = finalised.setdefault(week, final.observed_at)
         # An older cursor may have skipped histories published before the first label pass.
         if final.data.get("history_start") == start.isoformat():
             since[week] = datetime.fromisoformat(final.data["history_cursor"])
@@ -203,7 +231,7 @@ def collect_labels(api, bootstrap, season, guard=None):
             data["actual"].update(actual)
             for fid, rows in updates[week].items():
                 data["fixtures"].setdefault(fid, {}).update(rows)
-            data["history_start"] = finalised.get(week, final.observed_at).isoformat()
+            data["history_start"] = finalised[week].isoformat()
             data["history_cursor"] = max(
                 data.get("history_cursor", ""), boundary.isoformat()
             )

@@ -153,8 +153,23 @@ def match_bonus(frame, f, players, rows, means, fit):
         min(1, sum(rows[pid]["goals"] for pid in ids) / mu)
         for ids, mu in zip(sides, means)
     ]
+    minute_draws = {
+        (pid, starter): tuple(
+            zip(
+                *distribution(
+                    frame["histories"].get(pid, []),
+                    players[pid]["element_type"],
+                    starter,
+                )
+            )
+        )
+        for pid in rows
+        for starter in (True, False)
+    }
     for _ in range(draws):
-        totals = [poisson(rng, mu) for mu in means]
+        goal_times = [
+            [rng.random() * 90 for _ in range(poisson(rng, mu))] for mu in means
+        ]
         scores = {}
         for side, ids in enumerate(sides):
             played = [pid for pid in ids if rng.random() < rows[pid]["play"]]
@@ -167,7 +182,7 @@ def match_bonus(frame, f, players, rows, means, fit):
                 rows[pid]["assists"] / max(0.001, rows[pid]["play"]) for pid in played
             ]
             assist_rate = min(1, sum(rows[pid]["assists"] for pid in ids) / means[side])
-            for _ in range(totals[side]):
+            for _ in goal_times[side]:
                 scorer = (
                     rng.choices(played, gw)[0]
                     if sum(gw) > 0 and rng.random() < assigned_share[side]
@@ -180,9 +195,14 @@ def match_bonus(frame, f, players, rows, means, fit):
             for pid in played:
                 r = rows[pid]
                 pos = players[pid]["element_type"]
+                starter = rng.random() < r["start"] / r["play"]
+                minutes = rng.choices(*minute_draws[pid, starter])[0]
                 exposure = min(1, r["minutes"] / (90 * r["play"]))
+                start = 0 if starter else 90 - minutes
                 coeff, offset, errors = fit.get(pos, ([10, 15, 9, 4, 0], {}, [0]))
-                cs = totals[1 - side] == 0 and rng.random() < r["sixty"] / r["play"]
+                cs = minutes >= 60 and not any(
+                    start <= t < start + minutes for t in goal_times[1 - side]
+                )
                 saves = (
                     poisson(rng, save_rates.get(pid, 0) * exposure) if pos == 1 else 0
                 )

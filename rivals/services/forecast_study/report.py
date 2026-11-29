@@ -18,13 +18,13 @@ def database_report(season=None):
     pending = []
     origins = []
     model = fingerprint(parameters())
-    policy = promotion_policy(VERSION)["sha256"]
+    policy = promotion_policy(VERSION)
     for record in records.iterator(chunk_size=1):
         frame = record.inputs
         if (
             frame.get("provenance") != "worker-pre-deadline"
             or frame.get("model_fingerprint") != model
-            or frame.get("promotion_policy", {}).get("sha256") != policy
+            or frame.get("promotion_policy", {}).get("sha256") != policy["sha256"]
             or record.captured_at >= record.deadline
         ):
             excluded.append([record.season, record.gameweek])
@@ -64,22 +64,25 @@ def database_report(season=None):
         )
         for target, weekly in forecasts.items():
             if target in labels:
-                w = score_week(frame, weekly, int(target), labels[target])
+                w = score_week(
+                    frame, weekly, int(target), labels[target], policy=policy
+                )
                 weeks.append(w)
                 if w["pairs"]:
                     continue
             pending.append([record.season, record.gameweek, int(target)])
     return {
-        **summarize(weeks, live=True),
+        **summarize(weeks, live=True, policy=policy),
         "fingerprint": model,
-        "policy_hash": policy,
         "excluded_origins": excluded,
         "pending": pending,
         "origins": origins,
     }
 
 
-def archive_report(frames):
+def archive_report(frames, *, policy=None):
+    if policy is None:
+        policy = promotion_policy(VERSION)
     weeks = []
     for f in frames:
         if int(f["season"][:4]) <= 2023:
@@ -99,7 +102,9 @@ def archive_report(frames):
             for target, outcome in f["study_labels"].items():
                 if target in result:
                     weeks.append(
-                        score_week(frozen, result[target], int(target), outcome)
+                        score_week(
+                            frozen, result[target], int(target), outcome, policy=policy
+                        )
                     )
         else:
             week = f["gameweek"]
@@ -112,9 +117,10 @@ def archive_report(frames):
                     result[str(week)],
                     week,
                     {"actual": f["actual"], "fixtures": labels},
+                    policy=policy,
                 )
             )
-    return summarize(weeks, live=False)
+    return summarize(weeks, live=False, policy=policy)
 
 
 def export_frames(records):

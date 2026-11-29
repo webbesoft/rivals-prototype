@@ -83,24 +83,40 @@ def taker_shares(ids, players, rows, order):
     return shares
 
 
-def redistribute(ids, rows, players, components, rate, order, kind, team_portion):
-    shares = taker_shares(ids, players, rows, order)
-    if not shares or not team_portion:
+def redistribute(
+    ids, rows, players, components, rate, order, kind, team_portion, *others
+):
+    original = {pid: rows[pid][rate] for pid in ids}
+    remaining = total = sum(original.values())
+    if not total:
         return
-    total = sum(rows[pid][rate] for pid in ids)
-    # Estimate the non-set-piece relative weights before reserving team opportunities.
-    base = {
-        pid: rows[pid][rate] * (1 - components.get(pid, {}).get(kind, 0)) for pid in ids
-    }
-    subtotal = sum(base.values())
-    if not subtotal:
+    allocated = dict.fromkeys(ids, 0.0)
+    kinds = []
+    for taker_order, component, portion in ((order, kind, team_portion), *others):
+        shares = taker_shares(ids, players, rows, taker_order)
+        weight = sum(shares.values())
+        if not weight or not portion:
+            continue
+        pot = min(remaining, min(portion, total) * weight)
+        remaining -= pot
+        for pid, share in shares.items():
+            allocated[pid] += pot * share / weight
+        kinds.append(component)
+    if not kinds:
         return
-    pot = min(total, team_portion) * sum(shares.values())
-    weight = sum(shares.values())
+    if remaining:
+        base = {
+            pid: value
+            * max(0, 1 - sum(components.get(pid, {}).get(k, 0) for k in kinds))
+            for pid, value in original.items()
+        }
+        subtotal = sum(base.values())
+        if not subtotal:
+            base, subtotal = original, total
+        for pid in ids:
+            allocated[pid] += remaining * base[pid] / subtotal
     for pid in ids:
-        rows[pid][rate] = (total - pot) * base[pid] / subtotal + pot * shares.get(
-            pid, 0
-        ) / weight
+        rows[pid][rate] = allocated[pid]
 
 
 def apply(frame, fixture, rows, players, observed, assist, events):
@@ -137,16 +153,7 @@ def apply(frame, fixture, rows, players, observed, assist, events):
                 "penalties_order",
                 "penalty",
                 rates[0] * PENALTY_XG,
-            )
-            redistribute(
-                ids,
-                changed,
-                players,
-                observed,
-                "goals",
-                "direct_freekicks_order",
-                "direct",
-                rates[1],
+                ("direct_freekicks_order", "direct", rates[1]),
             )
             redistribute(
                 ids,

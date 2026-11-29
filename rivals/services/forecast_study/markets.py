@@ -53,7 +53,7 @@ def latest_inputs(frame, f):
         if o.get("fixture") != f["id"]:
             continue
         if o["kind"] == "market" and o.get("kickoff_time") == f.get("kickoff_time"):
-            market = goal_means(o["prices"])
+            market = o
         if o["kind"] == "override":
             overrides[str(o["player"])] = o["availability"]
-    return market, overrides
+    return goal_means(market["prices"]) if market is not None else None, overrides

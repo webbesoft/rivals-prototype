@@ -60,8 +60,10 @@ def test_market_retrievals_preserve_returning_prices_and_legacy_observations():
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("existing_cursor", [False, True])
+@pytest.mark.parametrize("durable_event", [False, True])
 def test_labels_retry_with_histories_published_before_the_first_label_pass(
     existing_cursor,
+    durable_event,
 ):
     GameweekForecast.objects.create(
         season=SEASON,
@@ -73,9 +75,24 @@ def test_labels_retry_with_histories_published_before_the_first_label_pass(
         predictions={},
         selections={},
     )
-    events = [{"id": 11, "finished": True, "data_checked": True}]
-    with patch("django.utils.timezone.now", return_value=NOW):
-        publish_events(SEASON, events)
+    events = [
+        {
+            "id": 11,
+            "finished": True,
+            "data_checked": True,
+            "deadline_time": "2026-11-07T12:00:00Z",
+        }
+    ]
+    if durable_event:
+        with patch("django.utils.timezone.now", return_value=NOW):
+            publish_events(SEASON, events)
+    else:
+        FplSnapshot.objects.create(
+            key="bootstrap",
+            payload={"events": events},
+            updated_at=NOW,
+            expires_at=NOW + timedelta(hours=1),
+        )
     labels = dict.fromkeys(LABEL_FIELDS, 0)
     labels.update(team_h_score=1, team_a_score=0)
     row = dict(labels, round=11, fixture=7)
@@ -87,6 +104,15 @@ def test_labels_retry_with_histories_published_before_the_first_label_pass(
             expires_at=NOW + timedelta(hours=6),
         )
 
+    assert dict(
+        FplSnapshot.objects.filter(key__startswith="element:").values_list(
+            "key", "updated_at"
+        )
+    ) == {
+        f"element:{SEASON}:1": NOW + timedelta(minutes=1),
+        f"element:{SEASON}:2": NOW - timedelta(minutes=1),
+    }
+    fixtures = [{"event": 11, "id": 7, "finished": True}]
     first_pass = NOW + timedelta(minutes=2)
     if existing_cursor:
         ForecastObservation.objects.create(
@@ -109,12 +135,80 @@ def test_labels_retry_with_histories_published_before_the_first_label_pass(
         "django.utils.timezone.now", return_value=first_pass + timedelta(minutes=1)
     ):
         with pytest.raises(TimeoutError):
-            worker.collect_labels(api, {"events": events}, SEASON)
-        assert worker.collect_labels(api, {"events": events}, SEASON) == 1
-        assert worker.collect_labels(api, {"events": events}, SEASON) == 0
+            worker.collect_labels(api, {"events": events}, SEASON, fixtures=fixtures)
+        assert (
+            worker.collect_labels(api, {"events": events}, SEASON, fixtures=fixtures)
+            == 1
+        )
+        assert (
+            worker.collect_labels(api, {"events": events}, SEASON, fixtures=fixtures)
+            == 0
+        )
 
     result = ForecastObservation.objects.get(
         season=SEASON, kind="results", identity="11"
     )
     assert result.data["actual"] == {"1": 0, "2": 0}
     assert result.data["fixtures"] == {"7": {"1": labels}}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("failure", ["empty", "timeout"])
+def test_incomplete_source_day_retries_without_blocking_other_dates(failure):
+    for n in range(3, 11):
+        day = (NOW - timedelta(days=n)).strftime("%Y%m%d")
+        sources.store(SEASON, "source-day", f"eng.1/{day}", {}, None, observed_at=NOW)
+
+    days, summaries = [], []
+    teams = [{"id": 1, "name": "Home"}]
+    competition = {
+        "competitors": [{"team": {"displayName": "Home"}}],
+        "status": {"type": {"completed": True}},
+    }
+
+    def get(url, params=None, **kwargs):
+        response = Mock(content=b"")
+        if url.endswith("scoreboard"):
+            day = params["dates"]
+            days.append(day)
+            response.json.return_value = {
+                "events": (
+                    [
+                        {"id": pid, "date": day, "competitions": [competition]}
+                        for pid in ("a", "b")
+                    ]
+                    if day == "20261109"
+                    else []
+                )
+            }
+        elif url.endswith("summary"):
+            pid = params["event"]
+            summaries.append(pid)
+            rosters = [
+                {"team": {"displayName": "Home"}, "roster": [{"athlete": {"id": "9"}}]}
+            ]
+            if pid == "b" and summaries.count(pid) == 1:
+                if failure == "timeout":
+                    raise sources.requests.Timeout
+                rosters = []
+            response.json.return_value = {
+                "header": {"competitions": [competition]},
+                "rosters": rosters,
+            }
+        return response
+
+    with (
+        patch.object(sources, "COMPETITIONS", ("eng.1",)),
+        patch.object(sources.requests, "get", side_effect=get),
+        patch.object(sources.timezone, "now", return_value=NOW),
+    ):
+        sources.collect(SEASON, teams, [])
+        complete = ForecastObservation.objects.filter(
+            kind="source-day", identity="eng.1/20261109"
+        )
+        assert not complete.exists()
+        sources.collect(SEASON, teams, [])
+        sources.collect(SEASON, teams, [])
+    assert complete.exists()
+    assert days == ["20261109", "20261108", "20261109"]
+    assert summaries == ["a", "b", "b"]

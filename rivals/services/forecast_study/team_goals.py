@@ -5,19 +5,25 @@ import hashlib
 import math
 from collections import defaultdict
 from datetime import datetime, timedelta
+from io import BytesIO, TextIOWrapper
 from itertools import groupby
+from pathlib import Path
 from statistics import mean
 
 from ..component_forecast import poisson_floor
+from ..forecast_parameters import COMPONENT_CONFIG
 from ..historical_forecast_features import rolling_strengths, fixture_proxies
 from ..player_forecast import number
 
 STAGES = {"venue": "venue", "fdr": "fixture-difficulty", "xg": "team-xg"}
 
 
-def archive_matches(path):
+def archive_matches(path, *, source_hashes=None):
     by_fixture = defaultdict(list)
-    with open(path, encoding="utf-8-sig") as stream:
+    snapshot = Path(path).read_bytes()
+    if source_hashes is not None:
+        source_hashes.append(hashlib.sha256(snapshot).hexdigest())
+    with TextIOWrapper(BytesIO(snapshot), encoding="utf-8-sig", newline="") as stream:
         for row in csv.DictReader(stream):
             by_fixture[int(row["fixture"])].append(row)
     matches = []
@@ -104,11 +110,24 @@ def live_strengths(frame):
             (r["kickoff_time"] for side in pair[1] for r in side), ""
         ),
     ):
-        f = lookup.get(fid)
-        if not f:
-            if not all(side and side[0].get("team") for side in groups):
+        f = lookup.get(fid, {})
+        if not (f.get("team_h") and f.get("team_a")):
+            clubs = [
+                (
+                    {f[key]}
+                    if f.get(key)
+                    else {r["team"] for r in groups[i] if r.get("team")}
+                    or {
+                        r["opponent_team"]
+                        for r in groups[1 - i]
+                        if r.get("opponent_team")
+                    }
+                )
+                for i, key in enumerate(("team_h", "team_a"))
+            ]
+            if any(len(ids) != 1 for ids in clubs):
                 continue
-            f = {"team_h": groups[0][0]["team"], "team_a": groups[1][0]["team"]}
+            f = {"team_h": clubs[0].pop(), "team_a": clubs[1].pop()}
         strengths.observe(dict(f, xg=[side_xg(side) for side in groups]))
     return strengths
 
@@ -195,7 +214,9 @@ def fit(rows):
 
 
 def fit_team_goals(train, selection, diagnostics):
-    earlier, validation = archive_matches(train), archive_matches(selection)
+    source_hashes = []
+    earlier = archive_matches(train, source_hashes=source_hashes)
+    validation = archive_matches(selection, source_hashes=source_hashes)
 
     def verify_season(matches, year):
         if not matches or any(
@@ -227,9 +248,7 @@ def fit_team_goals(train, selection, diagnostics):
             m: score(rows, final, m) for m in STAGES
         }
     final["training_seasons"] = ["2022-23", "2023-24"]
-    final["source_sha256"] = [
-        hashlib.sha256(p.read_bytes()).hexdigest() for p in (train, selection)
-    ]
+    final["source_sha256"] = source_hashes
     return final
 
 
@@ -247,6 +266,27 @@ def weights(position, year):
     return (10 if year >= 2024 else 6, 6, 5, 4)[position - 1], (4, 4, 1, 0)[
         position - 1
     ]
+
+
+def clean_sheet(row, history, opponent_mean):
+    if not row["sixty"]:
+        return 0.0
+    eligible = [
+        (min(90, minutes), COMPONENT_CONFIG["recency_weight"] ** i)
+        for i, match in enumerate(reversed(history[-6:]))
+        if (minutes := number(match["minutes"])) >= 60
+    ]
+    if not eligible:
+        minutes = min(90, max(60, row["minutes"] / row["play"]))
+        eligible = [(minutes, 1)]
+    return (
+        row["sixty"]
+        * sum(
+            weight * math.exp(-opponent_mean * minutes / 90)
+            for minutes, weight in eligible
+        )
+        / sum(weight for _, weight in eligible)
+    )
 
 
 def allocate(frame, fixture, rows, players, means):
@@ -268,7 +308,9 @@ def allocate(frame, fixture, rows, players, means):
             r = result[pid]
             goal, cs = weights(players[pid]["element_type"], int(frame["season"][:4]))
             r["goals"] = assigned * r["goals"] / total if total else 0
-            r["clean_sheet"] = math.exp(-means[1 - i]) * r["sixty"]
+            r["clean_sheet"] = clean_sheet(
+                r, frame["histories"].get(pid, []), means[1 - i]
+            )
             r["components"].update(
                 goals=goal * r["goals"], clean_sheet=cs * r["clean_sheet"]
             )

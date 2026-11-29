@@ -212,12 +212,29 @@ def collect(season, teams, fixtures, guard=None):
             season=season, kind="source-day", observed_at__gte=now - timedelta(days=12)
         ).values_list("identity", flat=True)
     )
+    retries = dict(
+        ForecastObservation.objects.filter(
+            season=season, kind="source-retry"
+        ).values_list("identity", "observed_at")
+    )
     for league in COMPETITIONS:
+        retry_days = [
+            key.split("/", 1)[1] for key in retries if key.startswith(league + "/")
+        ]
+        pending = [
+            d
+            for d in dict.fromkeys(days + retry_days)
+            if f"{league}/{d}" not in scanned
+        ]
+        # Prefer an untried day, then the least recently failed day.
+        day = min(
+            pending,
+            key=lambda d: (f"{league}/{d}" in retries, retries.get(f"{league}/{d}")),
+            default=now.strftime("%Y%m%d"),
+        )
+        day_id = f"{league}/{day}"
+        failed = False
         try:
-            day = next(
-                (d for d in days if f"{league}/{d}" not in scanned),
-                now.strftime("%Y%m%d"),
-            )
             response = requests.get(
                 f"{ESPN}/{league}/scoreboard",
                 params={"dates": day},
@@ -226,7 +243,7 @@ def collect(season, teams, fixtures, guard=None):
             response.raise_for_status()
             remaining = 2
             for event in sorted(
-                response.json().get("events", []), key=lambda e: e["date"], reverse=True
+                response.json()["events"], key=lambda e: e["date"], reverse=True
             ):
                 comp = event["competitions"][0]
                 if not comp["status"]["type"]["completed"] or not any(
@@ -239,31 +256,61 @@ def collect(season, teams, fixtures, guard=None):
                     season=season, kind="match", identity=identity
                 ).exists():
                     continue
-                response = requests.get(
-                    f"{ESPN}/{league}/summary", params={"event": event["id"]}, timeout=5
-                )
-                response.raise_for_status()
-                rows = event_rows(response.json())
-                if rows:
-                    store(
-                        season,
-                        "match",
-                        identity,
-                        {
-                            "competition": league,
-                            "kickoff_time": event["date"],
-                            "players": rows,
-                            "source": identity,
-                        },
-                        guard,
-                    )
-                    stats["matches"] += 1
-                remaining -= 1
                 if not remaining:
                     break
+                remaining -= 1
+                try:
+                    response = requests.get(
+                        f"{ESPN}/{league}/summary",
+                        params={"event": event["id"]},
+                        timeout=5,
+                    )
+                    response.raise_for_status()
+                    rows = event_rows(response.json())
+                except (
+                    requests.RequestException,
+                    ValueError,
+                    KeyError,
+                    IndexError,
+                    TypeError,
+                ):
+                    rows = []
+                if not rows:
+                    failed = True
+                    continue
+                store(
+                    season,
+                    "match",
+                    identity,
+                    {
+                        "competition": league,
+                        "kickoff_time": event["date"],
+                        "players": rows,
+                        "source": identity,
+                    },
+                    guard,
+                )
+                stats["matches"] += 1
             else:
-                if day in days:
-                    store(season, "source-day", f"{league}/{day}", {"date": day}, guard)
+                if pending and not failed:
+                    with transaction.atomic():
+                        store(season, "source-day", day_id, {"date": day}, guard)
+                        if day_id in retries:
+                            ForecastObservation.objects.filter(
+                                season=season, kind="source-retry", identity=day_id
+                            ).delete()
         except (requests.RequestException, ValueError, KeyError, IndexError, TypeError):
+            failed = True
+        if failed:
             stats["unavailable"].append(league)
+            if pending:
+                with transaction.atomic():
+                    if guard:
+                        guard()
+                    ForecastObservation.objects.update_or_create(
+                        season=season,
+                        kind="source-retry",
+                        identity=day_id,
+                        defaults={"observed_at": now, "data": {"date": day}},
+                    )
     return stats

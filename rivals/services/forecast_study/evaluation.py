@@ -149,7 +149,10 @@ def fixture_errors(frame, weekly, labels):
     return all_stats
 
 
-def score_week(frame, weekly, target, outcome, *, decisions=True):
+def score_week(frame, weekly, target, outcome, *, decisions=True, policy=None):
+    if policy is None:
+        policy = promotion_policy(VERSION)
+    cutoff = policy["primary_top_k"]
     actual = {
         int(i): value
         for i, y in outcome.get("actual", {}).items()
@@ -204,7 +207,7 @@ def score_week(frame, weekly, target, outcome, *, decisions=True):
             common = own.keys() & ref.keys()
             a = {i: own[i] for i in common}
             b = {i: ref[i] for i in common}
-            ids = top_projected(a, 40) | top_projected(b, 40)
+            ids = top_projected(a, cutoff) | top_projected(b, cutoff)
             key = f"{name} vs {refname}"
             pair = measure_pair(own, ref, actual, ids)
             if not pair:
@@ -224,15 +227,16 @@ def score_week(frame, weekly, target, outcome, *, decisions=True):
                     result["groups"][f"{kind}:{group}"] = measure_pair(
                         own, ref, actual, ids & members
                     )
-            for k in (30, 50):
+            for k in policy["sensitivity_top_k"]:
                 result["sensitivity"][str(k)] = measure_pair(
                     own, ref, actual, top_projected(a, k) | top_projected(b, k)
                 )
     return result
 
 
-def summarize(weeks, *, live):
-    policy = promotion_policy(VERSION)
+def summarize(weeks, *, live, policy=None):
+    if policy is None:
+        policy = promotion_policy(VERSION)
     key = f"{scoring.COMBINED} vs {REFERENCE}"
     horizon = {}
     for lead in range(1, 7):
@@ -283,10 +287,13 @@ def summarize(weeks, *, live):
     }
     scores = horizon["1"]["pairs"].get(key, {})
     for metric in policy["primary_metrics"]:
-        ci = scores.get(f"weekly_{metric}_difference", {}).get("interval_95")
+        difference = scores.get(f"weekly_{metric}_difference", {})
+        ci = difference.get("interval_95")
         gates[metric] = bool(
             ci
-            and ci[1] < 0
+            and difference["mean"]
+            < policy["primary_mean_weekly_difference_upper_bound_exclusive"]
+            and ci[1] < policy["primary_interval_upper_bound_exclusive"]
             and scores[f"model_{metric}"] < scores[f"reference_{metric}"]
         )
     lo, hi = policy["calibration_slope_range_inclusive"]
@@ -301,7 +308,12 @@ def summarize(weeks, *, live):
         )
         if group.startswith("position"):
             ci = stats.get("weekly_rmse_difference", {}).get("interval_95")
-            gates[group] = bool(gates[group] and ci and ci[1] <= 0)
+            gates[group] = bool(
+                gates[group]
+                and ci
+                and ci[1]
+                <= policy["position_rmse_difference_interval_upper_bound_inclusive"]
+            )
     fallback = (
         sum(w["fallback"][0] for w in primary) / sum(w["fallback"][1] for w in primary)
         if primary
@@ -312,11 +324,17 @@ def summarize(weeks, *, live):
         and fallback <= policy["maximum_common_candidate_fallback_share"]
     )
     gates["xi_and_captain"] = all(
-        (scores.get(k) or 0) > 0 for k in ("xi_delta", "captain_delta")
+        scores.get(k) is not None
+        and scores[k]
+        > policy["xi_and_captain_sanity_mean_difference_minimum_exclusive"]
+        for k in ("xi_delta", "captain_delta")
     )
     return {
         "live": live,
         "completed_primary_weeks": len(primary),
+        "completed_primary_seasons": sorted({w["season"] for w in primary}),
+        "primary_top_k": policy["primary_top_k"],
+        "policy_hash": policy["sha256"],
         "verdict": (
             "eligible for rollout review"
             if all(gates.values())
@@ -328,8 +346,8 @@ def summarize(weeks, *, live):
         "fallback_share": fallback,
         "groups": groups,
         "sensitivity": {
-            k: pair_summary([w["sensitivity"].get(k) for w in primary])
-            for k in ("30", "50")
+            str(k): pair_summary([w["sensitivity"].get(str(k)) for w in primary])
+            for k in policy["sensitivity_top_k"]
         },
         "horizons": horizon,
     }

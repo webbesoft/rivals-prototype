@@ -1,5 +1,7 @@
 import json
+from contextlib import contextmanager
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from django.core.management.base import BaseCommand
 
@@ -9,6 +11,20 @@ from rivals.services.gameweek_forecast_service import EXPERIMENT_VERSION
 from rivals.services.forecast_promotion_policy import promotion_policy
 from rivals.services.forecast_parameters import model_fingerprint
 from rivals.services.calibrated_component_forecast import shadow_fingerprint
+
+
+@contextmanager
+def export_stream(destination):
+    temp = NamedTemporaryFile(
+        mode="w", encoding="utf-8", dir=Path(destination).parent, delete=False
+    )
+    path = Path(temp.name)
+    try:
+        with temp:
+            yield temp
+        path.replace(destination)
+    finally:
+        path.unlink(missing_ok=True)
 
 
 class Command(BaseCommand):
@@ -35,7 +51,7 @@ class Command(BaseCommand):
             )
 
             if options["export"]:
-                with Path(options["export"]).open("w") as stream:
+                with export_stream(options["export"]) as stream:
                     stream.write("[")
                     for idx, frame in enumerate(export_frames(records)):
                         if idx:
@@ -120,7 +136,9 @@ class Command(BaseCommand):
                 for r in records
                 if r.outcomes
             ]
-            Path(options["export"]).write_text(json.dumps(frames, indent=2) + "\n")
+            with export_stream(options["export"]) as stream:
+                json.dump(frames, stream, indent=2)
+                stream.write("\n")
             self.stdout.write(f"Exported {len(frames)} finalised gameweeks")
         else:
             self.stdout.write(
