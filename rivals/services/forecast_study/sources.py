@@ -122,7 +122,7 @@ def event_rows(summary):
             pid = p["athlete"]["id"]
             start = 0 if p.get("starter") else None
             stop = end
-            penalties = 0
+            penalties = direct_goals = deadball_assists = 0
             for e in events:
                 actors = [
                     a.get("athlete", {}).get("id") for a in e.get("participants", [])
@@ -140,6 +140,23 @@ def event_rows(summary):
                     ),
                 )
                 typ = e.get("type", {}).get("text", "").lower()
+                description = e.get("text", "").lower()
+                if e.get("scoringPlay"):
+                    if (
+                        actors[0] == pid
+                        and "free kick" in description
+                        and "assisted by" not in description
+                    ):
+                        direct_goals += 1
+                    if (
+                        len(actors) > 1
+                        and actors[1] == pid
+                        and any(
+                            k in description
+                            for k in ("corner", "set piece", "free kick")
+                        )
+                    ):
+                        deadball_assists += 1
                 if typ == "substitution" and len(actors) >= 2:
                     if actors[0] == pid:
                         start = minute
@@ -163,6 +180,8 @@ def event_rows(summary):
                     "name": p["athlete"].get("displayName", ""),
                     "team": squad["team"]["displayName"],
                     "minutes": minutes,
+                    "direct_goals": direct_goals,
+                    "deadball_assists": deadball_assists,
                     "penalty_attempts": penalties if events else None,
                 }
             )

@@ -11,3 +11,7 @@ Fit venue, difficulty and opponent-adjusted xG on the 2022/23 archive and select
 ## Epoch 13 · Starts and minutes
 
 Each side allocates one goalkeeper and ten outfield starts under per-player availability caps. Missing capacity is explicit. Conditional starter and cameo minutes supply the probabilities of playing and reaching 60 minutes and the clean-sheet exposure. Rest uses previous league fixtures, matched cup appearances and earlier legs in the forecast. Sunderland's GW12 starts sum to eleven in the challenger, versus 8.55 in the frozen reference. Four focused study tests passed at this checkpoint.
+
+## Epoch 14 · Set pieces and Fantasy assists
+
+Joined player-match shot events identify the penalty portion of historical xG. The model redistributes a club's existing goal expectation using the penalty order and likely minutes on the pitch. Matched direct free-kick goals and dead-ball assists support separate role adjustments. Missing event coverage keeps the original allocation. Season-specific FPL assist totals fit shrinkage factors by position. The deputy-taker regression preserves the team's goal total.

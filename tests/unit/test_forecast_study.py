@@ -77,3 +77,28 @@ def test_injured_keeper_is_replaced_and_missing_roster_is_explicit():
     }
     for p in r.values():
         assert 0 <= p["sixty"] <= p["play"] + 1e-10
+
+
+def test_penalty_share_moves_to_deputy_without_adding_goals():
+    from rivals.services.forecast_study.set_pieces import redistribute
+
+    ids = ["1", "2", "3"]
+    players = {pid: {"penalties_order": rank} for pid, rank in zip(ids, (1, 2, None))}
+    rows = {
+        "1": {"minutes": 0, "goals": 0.0},
+        "2": {"minutes": 90, "goals": 0.2},
+        "3": {"minutes": 90, "goals": 0.8},
+    }
+    redistribute(
+        ids,
+        rows,
+        players,
+        {"1": {"penalty": 0.5}},
+        "goals",
+        "penalties_order",
+        "penalty",
+        0.2,
+    )
+    assert rows["1"]["goals"] == 0
+    assert rows["2"]["goals"] == pytest.approx(0.36)
+    assert sum(r["goals"] for r in rows.values()) == pytest.approx(1)

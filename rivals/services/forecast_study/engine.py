@@ -11,7 +11,7 @@ from ..calibrated_component_forecast import (
     load_parameters,
     shadow_fingerprint,
 )
-from . import team_goals, lineups
+from . import team_goals, lineups, set_pieces
 from ..historical_forecast_features import usable_history
 from ..player_forecast import PlayerForecast, number
 
@@ -132,6 +132,8 @@ def predict(frame):
     strengths = team_goals.live_strengths(frame)
     events = lineups.player_events(frame)
     previous = defaultdict(list)
+    observed = set_pieces.splits(frame, events, player_map)
+    assist = set_pieces.assist_factors(frame, player_map)
     model = FixtureReference(
         players,
         frame["fixtures"],
@@ -197,6 +199,9 @@ def predict(frame):
             )
             leg["models"][lineups.NAME] = lineup
             leg["teams"][lineups.NAME] = env
+            leg["models"][set_pieces.NAME] = set_pieces.apply(
+                frame, f, lineup, player_map, observed, assist, events
+            )
             if f.get("kickoff_time"):
                 for pid, r in lineup.items():
                     previous[pid].append((f["kickoff_time"], r["minutes"]))
@@ -222,4 +227,4 @@ def predict(frame):
 
 
 def model_names():
-    return [REFERENCE, *team_goals.STAGES.values(), lineups.NAME]
+    return [REFERENCE, *team_goals.STAGES.values(), lineups.NAME, set_pieces.NAME]
