@@ -15,3 +15,7 @@ Each side allocates one goalkeeper and ten outfield starts under per-player avai
 ## Epoch 14 · Set pieces and Fantasy assists
 
 Joined player-match shot events identify the penalty portion of historical xG. The model redistributes a club's existing goal expectation using the penalty order and likely minutes on the pitch. Matched direct free-kick goals and dead-ball assists support separate role adjustments. Missing event coverage keeps the original allocation. Season-specific FPL assist totals fit shrinkage factors by position. The deputy-taker regression preserves the team's goal total.
+
+## Epoch 15 · Defensive contribution and bonus
+
+A season-specific model estimates the probability of crossing the official defensive threshold conditional on position, minutes and opponent workload. A separate ridge model fits BPS to match events and player residuals. Deterministic simulations award bonus across the two clubs using competition ranks and ties. The study captures DC-only, bonus-only and combined variants and reports the available goalkeeper save detail. Six focused tests passed and the legacy GW12 replay remained exact.

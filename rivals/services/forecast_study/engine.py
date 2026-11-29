@@ -11,7 +11,7 @@ from ..calibrated_component_forecast import (
     load_parameters,
     shadow_fingerprint,
 )
-from . import team_goals, lineups, set_pieces
+from . import team_goals, lineups, set_pieces, scoring
 from ..historical_forecast_features import usable_history
 from ..player_forecast import PlayerForecast, number
 
@@ -131,6 +131,7 @@ def predict(frame):
     player_map = {str(p["id"]): p for p in players}
     strengths = team_goals.live_strengths(frame)
     events = lineups.player_events(frame)
+    fit = scoring.train(frame, player_map)
     previous = defaultdict(list)
     observed = set_pieces.splits(frame, events, player_map)
     assist = set_pieces.assist_factors(frame, player_map)
@@ -202,6 +203,12 @@ def predict(frame):
             leg["models"][set_pieces.NAME] = set_pieces.apply(
                 frame, f, lineup, player_map, observed, assist, events
             )
+            leg["models"].update(
+                scoring.variants(
+                    frame, f, player_map, leg["models"][set_pieces.NAME], means, fit
+                )
+            )
+            leg["bps_coverage"] = fit[3]
             if f.get("kickoff_time"):
                 for pid, r in lineup.items():
                     previous[pid].append((f["kickoff_time"], r["minutes"]))
@@ -227,4 +234,12 @@ def predict(frame):
 
 
 def model_names():
-    return [REFERENCE, *team_goals.STAGES.values(), lineups.NAME, set_pieces.NAME]
+    return [
+        REFERENCE,
+        *team_goals.STAGES.values(),
+        lineups.NAME,
+        set_pieces.NAME,
+        scoring.DC,
+        scoring.BONUS,
+        scoring.COMBINED,
+    ]

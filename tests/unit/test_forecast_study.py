@@ -102,3 +102,29 @@ def test_penalty_share_moves_to_deputy_without_adding_goals():
     assert rows["1"]["goals"] == 0
     assert rows["2"]["goals"] == pytest.approx(0.36)
     assert sum(r["goals"] for r in rows.values()) == pytest.approx(1)
+
+
+def test_bonus_ties_and_dc_thresholds_are_fixture_specific():
+    from rivals.services.forecast_study.scoring import awards, train
+
+    assert awards({"1": 30, "2": 30, "3": 20, "4": 10}) == {"1": 3, "2": 3, "3": 1}
+    assert awards({"1": 40, "2": 30, "3": 20, "4": 20}) == {
+        "1": 3,
+        "2": 2,
+        "3": 1,
+        "4": 1,
+    }
+    f = freeze(frame())
+    players = {
+        "1": {"element_type": 2},
+        "2": {"element_type": 3},
+        "3": {"element_type": 4},
+    }
+    f["histories"] = {
+        pid: [
+            {"minutes": 90, "expected_goals_conceded": 1, "defensive_contribution": n}
+        ]
+        for pid, n in (("1", 10), ("2", 11), ("3", 12))
+    }
+    cells = train(f, players)[0]
+    assert [cells[pos, (2, 0)] for pos in (2, 3, 4)] == [[1, 1], [0, 1], [1, 1]]
