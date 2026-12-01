@@ -61,6 +61,28 @@ def test_benchmark_cache_shares_work_and_reacts_to_changed_forecasts(manager, ap
         assert select.call_count == 3
 
 
+def test_benchmark_shortlist_matches_full_search_with_concentrated_scores(manager, api):
+    engine = DecisionEngine(manager, api).load()
+    engine.prepare(confirmed(engine))
+    players = [
+        {
+            "id": i,
+            "team": 1 + i // 40,
+            "element_type": 1 + i % 4,
+            "expected_points": 200 - i // 2,
+        }
+        for i in range(400)
+    ]
+    engine.players = {p["id"]: p for p in players}
+    engine.projections = {p["id"]: {11: p["expected_points"]} for p in players}
+    with patch(
+        "rivals.services.decision_engine.best_projected_xi", wraps=best_projected_xi
+    ) as select:
+        result = engine.best_xi(11)
+    assert result["points"] == best_projected_xi(players, captaincy=True)["points"]
+    assert len(select.call_args.args[0]) <= 44
+
+
 @pytest.mark.parametrize("missing_position", [False, True])
 def test_unavailable_or_zero_benchmark_does_not_invent_a_comparison(
     manager, api, missing_position

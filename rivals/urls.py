@@ -29,7 +29,12 @@ urlpatterns = [
     path("decisions/", decision_views.planner, name="decisions"),
     path("decisions/summary/", decision_views.summary, name="decisions.summary"),
     path("decisions/workspace/", decision_views.workspace, name="decisions.workspace"),
-    path("decisions/preview/", decision_views.preview, name="decisions.preview"),
+    path(
+        "decisions/preview/",
+        decision_views.planner,
+        {"template_name": "partials/decision_preview.html"},
+        name="decisions.preview",
+    ),
     path("decisions/lineup/", decision_views.update_lineup, name="decisions.lineup"),
     path("decisions/rivals/", decision_views.rival_search, name="decisions.rivals"),
     path("decisions/save/", decision_views.save_decision, name="decisions.save"),

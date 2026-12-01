@@ -45,11 +45,9 @@ def test_squad_outlook_reserves_card_space_before_request():
     assert 'aria-label="Loading transfer outlook"' in html
 
 
-def test_planner_reserves_space_through_both_loading_stages():
+def test_planner_reserves_space_for_the_transfer_comparison():
     html = render_to_string("pages/decisions.html")
-    assert "skeleton--planner" in html
-    preview = render_to_string("partials/decision_preview.html")
-    assert "skeleton--results" in preview
+    assert "skeleton--results" in html
 
 
 def test_ai_polling_keeps_card_skeleton_while_queued():

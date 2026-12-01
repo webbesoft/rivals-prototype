@@ -196,12 +196,6 @@ def financial_defaults(engine, data):
 
 
 @login_required
-@never_cache
-def planner(request):
-    return render(request, "pages/decisions.html")
-
-
-@login_required
 @require_GET
 @never_cache
 @rate_limit("analysis", methods=("GET",))
@@ -235,13 +229,13 @@ def summary(request):
 @require_GET
 @gzip_page
 @rate_limit("analysis", methods=("GET",))
-def preview(request):
+def planner(request, template_name="pages/decisions.html"):
     try:
         engine = DecisionEngine(request.user).load()
         report = engine.preview()
         return render(
             request,
-            "partials/decision_preview.html",
+            template_name,
             {
                 "report": report,
                 "planner_weeks": planner_pitch_weeks(report),
@@ -255,9 +249,7 @@ def preview(request):
     except Exception:
         logger.exception("Squad forecast unavailable for user %s", request.user.pk)
         message = "We couldn't prepare your squad forecast. Please try again."
-    return render(
-        request, "partials/decision_workspace.html", {"decision_error": message}
-    )
+    return render(request, template_name, {"decision_error": message})
 
 
 @login_required

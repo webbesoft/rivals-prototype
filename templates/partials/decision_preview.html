@@ -1,3 +1,6 @@
+{% if decision_error %}
+{% include "partials/decision_workspace.html" %}
+{% else %}
 <div class="mb-4"><p class="text-sm text-gray-600">GW{{ report.gameweek }} · Deadline {{ decision_deadline|date:"D j M H:i T" }}</p></div>
 {% include "partials/outlook_pitch.html" %}
 <section data-remote-panel data-loading-message="Comparing your transfer options…" data-error-message="We couldn't load the comparison. Use the planner link below to try again." data-timeout-message="Comparing transfers took too long. Your squad forecast is still available above.">
@@ -6,3 +9,4 @@
     {% include "partials/loading_skeleton.html" with kind="results" label="Loading transfer comparison" %}
   </div>
 </section>
+{% endif %}

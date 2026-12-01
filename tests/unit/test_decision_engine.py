@@ -32,6 +32,7 @@ from rivals.models import (
 from rivals.services.decision_engine import DecisionEngine, digest
 from rivals.services.decision_review_service import calibration, review_decisions
 from rivals.services.fpl_api_service import FplApiService
+from rivals.services.player_forecast import PlayerForecast
 from rivals.views.decision_views import planner_pitch_weeks
 
 NOW = datetime(2026, 11, 10, 12, tzinfo=dt_timezone.utc)
@@ -1085,7 +1086,8 @@ def test_dashboard_and_planner_shells_do_not_wait_for_fpl(manager):
 
 
 @pytest.mark.django_db
-def test_preview_renders_squad_without_running_transfer_search(manager, api):
+@pytest.mark.parametrize("route", ["rivals:decisions", "rivals:decisions.preview"])
+def test_preview_renders_squad_without_running_transfer_search(manager, api, route):
     client = Client()
     client.force_login(manager)
     with (
@@ -1096,7 +1098,7 @@ def test_preview_renders_squad_without_running_transfer_search(manager, api):
             side_effect=AssertionError("Preview must not search transfers"),
         ),
     ):
-        response = client.get(reverse("rivals:decisions.preview"))
+        response = client.get(reverse(route))
     html = response.content.decode()
     assert "Your gameweek outlook" in html
     assert "decision-results" in html and "?results=1" in html
@@ -1108,8 +1110,16 @@ def test_preview_renders_squad_without_running_transfer_search(manager, api):
 @pytest.mark.django_db
 def test_preview_forecast_matches_full_report(manager, api):
     engine = DecisionEngine(manager, api).load()
-    preview = engine.preview()
-    report = engine.report()
+    with patch.object(
+        PlayerForecast, "project", autospec=True, side_effect=PlayerForecast.project
+    ) as project:
+        preview = engine.preview()
+        report = DecisionEngine(manager, api).report()
+        assert project.call_count == 1
+        api.fetch_bootstrap_static.return_value["elements"][0]["status"] = "i"
+        refreshed = DecisionEngine(manager, api).load().preview()
+        assert project.call_count == 2
+        assert refreshed["players"] != preview["players"]
     assert preview["baseline"]["lineups"] == report["baseline"]["lineups"]
     assert preview["players"] == report["players"]
 

@@ -54,6 +54,27 @@ def transfer_hit(count, available):
     return 4 * max(0, count - available) if available is not None else None
 
 
+def benchmark_contenders(players):
+    club_slots = Counter()
+    position_slots = Counter()
+    cutoffs = {}
+    contenders = []
+    for player in sorted(players, key=lambda p: -p["expected_points"]):
+        position = player["element_type"]
+        club_position = (player["team"], position)
+        points = player["expected_points"]
+        if club_slots[club_position] == 3 or points < cutoffs.get(position, -math.inf):
+            continue
+        contenders.append(player)
+        club_slots[club_position] += 1
+        position_slots[position] += 1
+        # With at most three candidates per club, ten teammates can block at
+        # most ten replacements. Keep everyone tied at the eleventh score.
+        if position_slots[position] == 11:
+            cutoffs[position] = points
+    return contenders
+
+
 class DecisionEngine:
     VERSION = "decision-v11-transfer-timing"
 
@@ -137,6 +158,9 @@ class DecisionEngine:
                 self.fixture_index[(fixture.get("team_a"), fixture["event"])].append(
                     (fixture, False)
                 )
+        return self
+
+    def source_fingerprint(self):
         source_fields = (
             "id",
             "web_name",
@@ -159,7 +183,7 @@ class DecisionEngine:
             "team_a_difficulty",
             "kickoff_time",
         )
-        self.source_hash = digest(
+        return digest(
             [
                 [
                     {key: player.get(key) for key in source_fields}
@@ -178,7 +202,6 @@ class DecisionEngine:
                 ],
             ]
         )
-        return self
 
     def name(self, pid):
         return self.players[pid].get("web_name") or str(pid)
@@ -251,8 +274,6 @@ class DecisionEngine:
                 min(39, self.context["decision_gameweek"] + inputs["horizon"]),
             )
         )
-        self.projections = {}
-        self.risk = {}
         self.player_fixtures = {}
         self.forecast = build_player_forecast(
             self.players.values(),
@@ -262,7 +283,20 @@ class DecisionEngine:
             season=self.context["season"],
             decision_gameweek=self.context["decision_gameweek"],
         )
-        self.projections = self.forecast.project(self.weeks)
+        self.source_hash = self.source_fingerprint()
+        projection_key = digest(
+            [
+                self.source_hash,
+                self.forecast.cache_identity,
+                self.context["scoring_gameweek"],
+                self.weeks,
+            ]
+        )
+        self.projections = cache.get_or_set(
+            f"planner_projections_{projection_key}",
+            lambda: self.forecast.project(self.weeks),
+            900,
+        )
         self.risk = {pid: self.forecast.risk(pid) for pid in self.players}
         for pid, player in self.players.items():
             self.player_fixtures[pid] = [
@@ -320,7 +354,7 @@ class DecisionEngine:
         cached = cache.get(cache_key)
         if cached is not None:
             return cached or None
-        benchmark = best_projected_xi(players, captaincy=True)
+        benchmark = best_projected_xi(benchmark_contenders(players), captaincy=True)
         cache.set(cache_key, benchmark or False, 900)
         return benchmark
 
