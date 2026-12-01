@@ -11,6 +11,7 @@ from django.core.cache import cache
 from django.template.loader import render_to_string
 from django.test import Client
 from django.urls import reverse
+from django.utils.dateparse import parse_datetime
 
 from rivals.models import (
     AIBriefing,
@@ -210,6 +211,28 @@ def test_generation_is_once_and_provider_failure_keeps_structured_report(
     assert Task.objects.filter(task_name__endswith="deliver_digest").exists()
 
 
+@pytest.mark.django_db(transaction=True)
+def test_digest_with_rival_standings_timestamp_reaches_inbox(subscriber, report, api):
+    report["rival"] = {"league": "Test league", "updated_at": NOW}
+    dispatch_digests()
+    record = DeadlineDigest.objects.get()
+    with (
+        patch(
+            "rivals.services.deadline_digest_service.fresh_report", return_value=report
+        ),
+        patch(
+            "rivals.services.deadline_digest_service.FplApiService", return_value=api
+        ),
+    ):
+        generate_digest.now(str(record.pk), record.generation)
+        deliver_digest.now(str(record.pk))
+    record.refresh_from_db()
+    assert record.status_label == "Sent", record.notice
+    assert parse_datetime(record.report["rival"]["updated_at"]) == NOW
+    assert len(mail.outbox) == 1
+    assert "Standings snapshot: Tue 10 Nov 2026, 12:00 UTC" in mail.outbox[0].body
+
+
 def test_generation_failure_retries_with_a_limit(subscriber):
     dispatch_digests()
     record = DeadlineDigest.objects.get()
@@ -227,6 +250,13 @@ def test_generation_failure_retries_with_a_limit(subscriber):
             dispatch_digests()
     record.refresh_from_db()
     assert record.attempts == 3 and record.generation_state == "failed"
+    failure_notice = record.notice
+    for later in (NOW + timedelta(minutes=31), record.deadline):
+        with patch("django.utils.timezone.now", return_value=later):
+            dispatch_digests()
+        record.refresh_from_db()
+        assert record.status_label == "Could not prepare"
+        assert record.notice == failure_notice
 
 
 def test_revocation_and_gameweek_rollover_prevent_generation(subscriber, report):

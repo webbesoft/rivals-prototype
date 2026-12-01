@@ -36,7 +36,7 @@ class DeadlineDigest(models.Model):
     prepared_at = models.DateTimeField(null=True)
     sent_at = models.DateTimeField(null=True)
     recipient = models.EmailField(blank=True)
-    report = models.JSONField(default=dict)
+    report = models.JSONField(default=dict, encoder=DjangoJSONEncoder)
     ai_briefing = models.ForeignKey("AIBriefing", null=True, on_delete=models.SET_NULL)
     notice = models.CharField(max_length=200, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

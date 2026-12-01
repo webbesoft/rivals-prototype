@@ -87,9 +87,11 @@ def dispatch_digests():
         delivery_state="pending",
         lease_until=None,
     )
-    for record in DeadlineDigest.objects.filter(deadline__lte=now).exclude(
+    # Preserve the preparation outcome after its last retry, even after expiry.
+    unfinished = DeadlineDigest.objects.exclude(
         delivery_state__in=["sent", "ambiguous", "sending", "skipped"]
-    ):
+    ).exclude(generation_state__in=["pending", "failed"], attempts__gte=MAX_ATTEMPTS)
+    for record in unfinished.filter(deadline__lte=now):
         skip(record, "Deadline passed; obsolete advice was not sent.")
 
     context = GameweekContextService.cached()
@@ -142,13 +144,9 @@ def dispatch_digests():
                 next_attempt_at=None,
             )
 
-    pending = (
-        DeadlineDigest.objects.select_related("user__team")
-        .filter(
-            deadline__gt=now,
-            scheduled_for__lte=now,
-        )
-        .exclude(delivery_state__in=["sent", "sending", "ambiguous", "skipped"])
+    pending = unfinished.select_related("user__team").filter(
+        deadline__gt=now,
+        scheduled_for__lte=now,
     )
     for record in pending:
         if not eligible(record.user) or record.user.team_id != record.team_id:
