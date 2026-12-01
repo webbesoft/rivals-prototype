@@ -7,13 +7,24 @@ For more information on this file, see
 https://docs.djangoproject.com/en/5.2/howto/deployment/asgi/
 """
 
+import asyncio
 import os
 
-from django.core.asgi import get_asgi_application
+import django
+from django.core.handlers.asgi import ASGIHandler
+
+
+class DisconnectSafeASGIHandler(ASGIHandler):
+    async def run_get_response(self, request):
+        # A cancelled sync middleware call can leak its executor into request_finished.
+        # Isolate its context until https://github.com/django/asgiref/issues/621 is fixed.
+        return await asyncio.create_task(super().run_get_response(request))
+
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "rivalspy.settings")
 
-django_application = get_asgi_application()
+django.setup(set_prefix=False)
+django_application = DisconnectSafeASGIHandler()
 
 from rivals_mcp.server import create_app
 
