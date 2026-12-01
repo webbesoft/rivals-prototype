@@ -1,14 +1,23 @@
-# Details
+# RivalSpy
 
-My Fantasy Premier League rivals tracker. Now, with AI features.
+![Python 3.12+, Django 6.1, SQLite and installable PWA](docs/images/badges.svg)
+
+RivalSpy tracks your Fantasy Premier League mini-leagues. See who’s catching you, find the picks that changed the gap, and plan your next move before the deadline.
+
+## Features
+
+- **Mini-league tracking.** Connect your FPL team and follow the managers around you. Standings, squads and transfers refresh in the background.
+- **Head-to-head comparisons.** Compare your captain, transfer hits and players only one of you owns to see where you gained or lost points.
+- **Transfer planner.** Compare keeping your squad with making one or two transfers, see the projected gain after hits, and save your choice to revisit after the gameweek.
+- **Weekly forecasts.** Explore the projected Best XI and captain, then check how earlier picks scored against the actual best XI.
+- **Season achievements.** Each team has a trophy cabinet for milestones such as 100-point gameweeks, rank climbs and mini-league titles.
+- **Optional AI tools.** Bring your own Gemini key for deadline briefings, or connect an assistant through MCP for read-only access to your published FPL data.
+
+![RivalSpy’s landing page shows Alex closing a 22-point gap to eight, with seven points gained from captaincy alone.](docs/images/landing-page.webp)
 
 ## Stack
 
-- Django
-- [Django-cotton](https://django-cotton.com/)
-- SQLite
-- TailwindCSS via the standalone binary
-
+Django and SQLite, with [Django Cotton](https://django-cotton.com/) templates and Tailwind CSS compiled using the standalone binary.
 
 ## Deployment
 
@@ -64,7 +73,7 @@ are limited to 50 matches with search. Planner fragments support gzip compressio
 and expose a `Server-Timing` header in browser Network tools; responses taking over
 10 seconds on the server are logged as `Slow planner response`.
 
-See [refresh operations](docs/background-refresh.md) and the [delivery epochs](docs/epochs.md). The current implementation is being developed beyond the original prototype described above.
+See [refresh operations](docs/background-refresh.md) and the [delivery epochs](docs/epochs.md).
 
 ## Achievements
 

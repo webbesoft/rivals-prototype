@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="444" height="26" viewBox="0 0 444 26" role="img" aria-labelledby="title">
+  <title id="title">Python 3.12+, Django 6.1, SQLite and installable PWA</title>
+  <g font-family="system-ui, sans-serif" font-size="12" font-weight="600">
+    <rect width="118" height="26" rx="5" fill="#305d79"/>
+    <path d="m13 9-4 4 4 4m5-8 4 4-4 4" fill="none" stroke="#f0d66a" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="30" y="17" fill="white">Python 3.12+</text>
+
+    <g transform="translate(124)">
+      <rect width="102" height="26" rx="5" fill="#17372e"/>
+      <text x="9" y="18" font-size="16" font-weight="750" fill="#b8dcad">dj</text>
+      <text x="32" y="17" fill="white">Django 6.1</text>
+    </g>
+
+    <g transform="translate(232)">
+      <rect width="80" height="26" rx="5" fill="#20556b"/>
+      <g fill="none" stroke="#b4ebed" stroke-width="1.3">
+        <ellipse cx="16" cy="8.5" rx="6" ry="2.5"/>
+        <path d="M10 8.5v9c0 3.3 12 3.3 12 0v-9M10 13c0 3.3 12 3.3 12 0"/>
+      </g>
+      <text x="30" y="17" fill="white">SQLite</text>
+    </g>
+
+    <g transform="translate(318)">
+      <rect width="126" height="26" rx="5" fill="#f0d66a"/>
+      <path d="M15 6v9m-4-4 4 4 4-4m-10 5v3h12v-3" fill="none" stroke="#17372e" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="30" y="17" fill="#17372e">Installable PWA</text>
+    </g>
+  </g>
+</svg>
