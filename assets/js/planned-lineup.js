@@ -69,12 +69,14 @@
       pending = value;
       form.setAttribute('aria-busy', String(value));
       if (value) {
+        error.hidden = true;
         lockedControls = [...section.querySelectorAll('[data-lineup-select], [data-lineup-actions] button, [data-lineup-undo], select, .planner-week-toggle')].map(control => [control, control.disabled]);
         for (const [control] of lockedControls) control.disabled = true;
         feedback.textContent = 'Saving your XI. Editing is paused until the request finishes.';
       } else {
         for (const [control, disabled] of lockedControls) control.disabled = disabled;
         lockedControls = [];
+        feedback.textContent = '';
       }
     }
 
@@ -227,11 +229,17 @@
         event.preventDefault(); event.stopImmediatePropagation(); showError(problem, 'Lineup not saved');
       } else syncInputs();
     }, true);
-    form.addEventListener('htmx:beforeRequest', () => setPending(true));
-    form.addEventListener('htmx:afterRequest', event => {
+    form.addEventListener('htmx:beforeSend', () => setPending(true));
+    function finishSave(event) {
+      if (!pending) return;
       setPending(false);
-      if (event.detail.successful === false) showError("We couldn't save your lineup. Your draft is still on the pitch. Please try saving again.", 'Lineup not saved');
-    });
+      if (event.type !== 'htmx:afterRequest' || !event.detail.successful) {
+        showError("Your draft is still on the pitch. Please try saving again.", "Couldn't confirm the save");
+      }
+    }
+    for (const name of ['afterRequest', 'onLoadError', 'swapError']) {
+      form.addEventListener(`htmx:${name}`, finishSave);
+    }
     editors.set(section, { players });
     render();
     if (!error.hidden) error.focus();

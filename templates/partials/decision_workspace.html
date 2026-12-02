@@ -2,9 +2,11 @@
 <div class="app-panel border border-gray-200 p-5"><p role="status">{{ decision_error }}</p><a class="app-secondary-button mt-3" href="{% url 'rivals:decisions' %}">Try again</a></div>
 {% else %}
 {% if report %}
-{% if not results_only or show_pitch %}
+{% if not results_only %}
 <div class="mb-4"><p class="text-sm text-gray-600">GW{{ report.gameweek }} · Deadline {{ decision_deadline|date:"D j M H:i T" }}</p></div>
 {% if outlook_route and not saved_outlook %}{% include "partials/outlook_pitch.html" with preview_editor=True %}{% else %}{% include "partials/outlook_pitch.html" %}{% endif %}
+{% elif outlook_route %}
+{% include "partials/route_verdict.html" %}
 {% endif %}
 {% include "partials/planner_recommendation.html" %}
 {% if report.risks or report.price_warnings %}

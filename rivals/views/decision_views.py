@@ -143,11 +143,24 @@ def update_planning_record(record, values):
     return bool(updated)
 
 
-def lineup_preview_response(request, engine, *, form=None, error=None):
+def lineup_preview_response(
+    request,
+    engine,
+    *,
+    template_name="partials/decision_preview.html",
+    form=None,
+    error=None,
+    preview_route=None,
+):
     report = engine.preview()
+    manual = None
+    if preview_route and engine.saved.manual_moves:
+        draft = engine.candidate(engine.saved.manual_moves, report["baseline"])
+        if draft and draft["key"] == preview_route:
+            manual = draft
     return render(
         request,
-        "partials/decision_preview.html",
+        template_name,
         {
             "report": report,
             "planner_weeks": planner_pitch_weeks(report),
@@ -157,6 +170,11 @@ def lineup_preview_response(request, engine, *, form=None, error=None):
                 engine=engine, initial_lineup=report["baseline"]["lineups"][0]
             ),
             "lineup_error": error,
+            **(
+                outlook_context(engine, report, manual)
+                if form is None and not error
+                else {}
+            ),
         },
     )
 
@@ -232,18 +250,7 @@ def summary(request):
 def planner(request, template_name="pages/decisions.html"):
     try:
         engine = DecisionEngine(request.user).load()
-        report = engine.preview()
-        return render(
-            request,
-            template_name,
-            {
-                "report": report,
-                "planner_weeks": planner_pitch_weeks(report),
-                "decision_deadline": parse_datetime(report["deadline"]),
-                **lineup_context(engine, report),
-                **outlook_context(engine, report),
-            },
-        )
+        return lineup_preview_response(request, engine, template_name=template_name)
     except DecisionUnavailable as error:
         message = str(error)
     except Exception:
@@ -382,7 +389,10 @@ def workspace(request):
             context.update(report_context(report, request.user))
             context.update(lineup_context(engine, report))
             manual = None
-            if request.method == "POST" and report["manual"]:
+            if report["manual"] and (
+                request.method == "POST"
+                or request.GET.get("preview_route") == report["manual"]["key"]
+            ):
                 manual = next(
                     o for o in report["options"] if o["key"] == report["manual"]["key"]
                 )
@@ -401,28 +411,24 @@ def workspace(request):
         )
 
 
+@planner_timing
 @login_required
 @require_POST
 @never_cache
+@gzip_page
 @rate_limit("analysis", methods=("POST",))
 def update_lineup(request):
     try:
         engine = DecisionEngine(request.user).load()
-        # A cheap baseline supplies initial choices; invalid submissions never run a search.
-        preview_report = engine.preview()
-        form = LineupInputForm(
-            request.POST,
-            engine=engine,
-            initial_lineup=preview_report["baseline"]["lineups"][0],
-        )
+        form = LineupInputForm(request.POST, engine=engine)
         if not form.is_valid():
             return lineup_preview_response(request, engine, form=form)
-        report = engine.report(lineup=form.cleaned_data["lineup"])
-        inputs = report["inputs"]
+        inputs = engine.inputs()
+        engine.validate_squad(inputs["ids"])
         record = planning_record(engine, inputs)
         if set(record.squad_ids or engine.public_ids) != set(inputs["ids"]):
             return planning_conflict_response(request, engine)
-        values = {"planned_lineup": inputs["lineup"]}
+        values = {"planned_lineup": form.cleaned_data["lineup"]}
         for amount, timestamp in (
             ("bank", "bank_recorded_at"),
             ("free_transfers", "free_transfers_recorded_at"),
@@ -434,31 +440,26 @@ def update_lineup(request):
                 values[timestamp] = record.updated_at
         if not update_planning_record(record, values):
             return planning_conflict_response(request, engine)
-        context = {
-            **report_context(report, request.user),
-            "results_only": True,
-            "show_pitch": True,
-            "ai_enabled": configured(),
-        }
-        engine.saved = record
-        manual = report.get("manual")
-        preview = (
-            manual
-            if manual and request.POST.get("preview_route") == manual["key"]
-            else None
-        )
-        if preview:
-            preview = next(
-                option
-                for option in report["options"]
-                if option["key"] == preview["key"]
-            )
-        context.update(outlook_context(engine, report, preview))
-        context.update(lineup_context(engine, report))
-        return render(request, "partials/decision_workspace.html", context)
     except (DecisionUnavailable, ValueError) as error:
         return render(
             request, "partials/decision_workspace.html", {"decision_error": str(error)}
+        )
+    engine.saved = record
+    try:
+        return lineup_preview_response(
+            request, engine, preview_route=request.POST.get("preview_route")
+        )
+    except Exception:
+        logger.exception(
+            "Could not refresh the pitch after saving the lineup for user %s",
+            request.user.pk,
+        )
+        return render(
+            request,
+            "partials/decision_workspace.html",
+            {
+                "decision_error": "Your lineup was saved. Reload the planner to refresh your forecast."
+            },
         )
 
 

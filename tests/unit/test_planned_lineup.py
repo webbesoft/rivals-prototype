@@ -34,6 +34,43 @@ def lineup_post(lineup=None, **changes):
     }
 
 
+def test_lineup_save_survives_a_transfer_comparison_timeout(
+    manager, api, client, settings
+):
+    settings.PASSWORDLESS_AUTH_ENABLED = False
+    client.force_login(manager)
+    with (
+        patch("rivals.services.decision_engine.FplApiService", return_value=api),
+        patch.object(
+            DecisionEngine, "options", side_effect=TimeoutError("comparison timed out")
+        ) as search,
+    ):
+        response = client.post(
+            reverse("rivals:decisions.lineup"), lineup_post(), HTTP_HX_REQUEST="true"
+        )
+        assert response.status_code == 200
+        assert TeamPlanningInput.objects.get(user=manager).planned_lineup == planned()
+        assert "Your planned XI" in response.content.decode()
+        assert "?results=1" in response.content.decode()
+        search.assert_not_called()
+        results = client.get(reverse("rivals:decisions.workspace"), {"results": "1"})
+        assert "Please try again" in results.content.decode()
+        search.assert_called_once()
+
+
+def test_pitch_refresh_error_acknowledges_saved_lineup(manager, api, client, settings):
+    settings.PASSWORDLESS_AUTH_ENABLED = False
+    client.force_login(manager)
+    with (
+        patch("rivals.services.decision_engine.FplApiService", return_value=api),
+        patch.object(DecisionEngine, "preview", side_effect=TimeoutError),
+    ):
+        response = client.post(reverse("rivals:decisions.lineup"), lineup_post())
+    assert response.status_code == 200
+    assert "Your lineup was saved" in response.content.decode()
+    assert TeamPlanningInput.objects.get(user=manager).planned_lineup == planned()
+
+
 @pytest.mark.django_db
 def test_planned_xi_replaces_doku_slot_and_keeps_three_defenders(manager, api):
     engine = DecisionEngine(manager, api).load()
@@ -106,7 +143,9 @@ def test_lineup_endpoint_persists_private_choices_and_refreshes_all_comparisons(
         response = client.post(reverse("rivals:decisions.lineup"), lineup_post())
         assert response.status_code == 200
         assert TeamPlanningInput.objects.get(user=manager).planned_lineup == planned()
-        after = DecisionEngine(manager, api).report()
+        results = client.get(reverse("rivals:decisions.workspace"), {"results": "1"})
+        after = results.context["report"]
+        assert "Before the next deadline" in results.content.decode()
         assert before["fingerprint"] != after["fingerprint"]
         assert set(after["baseline"]["lineups"][0]["xi"]) == set(planned()["xi"])
         assert after["captain_id"] == 15
@@ -114,7 +153,7 @@ def test_lineup_endpoint_persists_private_choices_and_refreshes_all_comparisons(
         html = response.content.decode()
         assert "Your planned XI" in html
         assert html.index('id="planner-pitch-heading"') < html.index(
-            "Before the next deadline"
+            'id="decision-results"'
         )
         assert html.count('id="planner-pitch-heading"') == 1
         for choice in after["options"]:
@@ -559,10 +598,12 @@ def test_lineup_save_with_invalid_stored_transfer_draft(manager, api, client, se
     )
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
         response = client.post(reverse("rivals:decisions.lineup"), lineup_post())
+        assert response.status_code == 200
+        results = client.get(reverse("rivals:decisions.workspace"), {"results": "1"})
     row.refresh_from_db()
     assert row.planned_lineup == planned()
     assert row.manual_moves == draft
-    assert response.context["report"]["draft_invalid"]
+    assert results.context["report"]["draft_invalid"]
     engine = DecisionEngine(manager, api).load()
     with pytest.raises(ValueError, match="breaks a squad rule"):
         engine.report(engine.inputs())

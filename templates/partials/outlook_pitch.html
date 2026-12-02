@@ -1,6 +1,6 @@
 {% if route_warning %}<p role="status" class="app-notice">{{ route_warning }}</p>{% endif %}
 {% if outlook_route %}
-  {% include "partials/route_verdict.html" %}
+  {% if report.best %}{% include "partials/route_verdict.html" %}{% endif %}
   {% if preview_editor and form %}{% include "partials/decision_form.html" %}{% endif %}
   <fieldset class="outlook-switch"><legend class="rv-sr-only">Choose squad outlook</legend>
     <input type="radio" id="outlook-route" name="outlook" checked><label for="outlook-route">Your route</label>

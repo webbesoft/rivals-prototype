@@ -303,6 +303,14 @@ def test_route_pitch_has_substitution_controls(client, manager, api):
         assert chosen["lineups"][0]["captain"] == 18
         assert chosen["lineups"][0]["vice"] == other_keeper
         assert not TeamPlanningInput.objects.get().active_decision_id
-        client.post(reverse("rivals:decisions.save"), {"choice": chosen["save_token"]})
+        assert "?results=1&amp;preview_route=8%3A18" in edited.content.decode()
+        results = client.get(
+            reverse("rivals:decisions.workspace"),
+            {"results": "1", "preview_route": chosen["key"]},
+        )
+        assert "Save this plan" in results.content.decode()
+        route = results.context["outlook_route"]
+        assert route["key"] == chosen["key"]
+        client.post(reverse("rivals:decisions.save"), {"choice": route["save_token"]})
         reopened = client.get(reverse("rivals:decisions.preview"))
         assert reopened.context["outlook_route"]["lineups"][0] == chosen["lineups"][0]

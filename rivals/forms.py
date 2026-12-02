@@ -25,7 +25,7 @@ class LineupInputForm(forms.Form):
         ],
     )
 
-    def __init__(self, *args, engine, initial_lineup, **kwargs):
+    def __init__(self, *args, engine, initial_lineup=None, **kwargs):
         from rivals.services.decision_engine import POSITIONS
 
         kwargs.setdefault("auto_id", "lineup_%s")
@@ -39,7 +39,7 @@ class LineupInputForm(forms.Form):
             )
             for pid in data["ids"]
         ]
-        lineup = data.get("lineup") or initial_lineup
+        lineup = data.get("lineup") or initial_lineup or {}
         self.fields["starters"] = forms.TypedMultipleChoiceField(
             label="Starting XI",
             choices=choices,
@@ -59,9 +59,9 @@ class LineupInputForm(forms.Form):
             season=engine.context["season"],
             gameweek=engine.context["decision_gameweek"],
             mode="planned" if data.get("lineup") else "optimised",
-            starters=lineup["xi"],
-            captain=lineup["captain"],
-            vice=lineup["vice"],
+            starters=lineup.get("xi", []),
+            captain=lineup.get("captain"),
+            vice=lineup.get("vice"),
         )
         if self.is_bound and self.data.get(self.add_prefix("mode")) == "optimised":
             # Ignore stale player IDs before Django runs individual choice validators.
