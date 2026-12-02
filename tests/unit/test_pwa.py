@@ -18,7 +18,9 @@ class PWAResourcesTests(SimpleTestCase):
         self.assertEqual(manifest["display"], "standalone")
         self.assertEqual(len(manifest["icons"]), 3)
         for icon in manifest["icons"]:
-            data = Path(finders.find(icon["src"].removeprefix("/static/"))).read_bytes()
+            path = finders.find(icon["src"].removeprefix("/static/"))
+            assert isinstance(path, str)
+            data = Path(path).read_bytes()
             self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
             width, height = struct.unpack("!II", data[16:24])
             self.assertEqual(icon["sizes"], f"{width}x{height}")

@@ -169,6 +169,7 @@ def test_incomplete_source_day_retries_without_blocking_other_dates(failure):
     def get(url, params=None, **kwargs):
         response = Mock(content=b"")
         if url.endswith("scoreboard"):
+            assert params is not None
             day = params["dates"]
             days.append(day)
             response.json.return_value = {
@@ -182,6 +183,7 @@ def test_incomplete_source_day_retries_without_blocking_other_dates(failure):
                 )
             }
         elif url.endswith("summary"):
+            assert params is not None
             pid = params["event"]
             summaries.append(pid)
             rosters = [

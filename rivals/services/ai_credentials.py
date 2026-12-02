@@ -6,11 +6,11 @@ import uuid
 
 from cryptography.fernet import Fernet
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
+from accounts.models import User
 from core.ai_privacy import sensitive_ai
 from rivals.models import AIBriefing, AICredential, AIUsage
 
@@ -126,7 +126,7 @@ def _connect(user, api_key):
     version, ciphertext = encrypt(user.pk, revision, api_key)
     with transaction.atomic():
         # Serialize replacement/deletion, including the first connection.
-        current_user = get_user_model().objects.select_for_update().get(pk=user.pk)
+        current_user = User.objects.select_for_update().get(pk=user.pk)
         current_revision = (
             AICredential.objects.filter(user=user)
             .values_list("revision", flat=True)
@@ -156,7 +156,7 @@ def disconnect(user):
     from rivals.services.ai_usage_audit import event
 
     with transaction.atomic():
-        get_user_model().objects.select_for_update().get(pk=user.pk)
+        User.objects.select_for_update().get(pk=user.pk)
         AICredential.objects.filter(user=user).delete()
         AIBriefing.objects.filter(user=user).update(
             status="cancelled", evidence=[], priorities=[]

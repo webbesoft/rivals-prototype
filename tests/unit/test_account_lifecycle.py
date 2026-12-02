@@ -10,7 +10,6 @@ import pytest
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount
 from background_task.models import CompletedTask, Task
-from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.db import connection
@@ -23,7 +22,7 @@ from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
 from accounts.lifecycle import delete_account, delete_expired_accounts
-from accounts.models import SignInLink
+from accounts.models import SignInLink, User
 from accounts.onboarding import save_fpl_setup
 from accounts.passwordless import redeem_link
 from rivals.models import (
@@ -44,7 +43,6 @@ from rivals.tasks import refresh_tick
 from rivals_mcp.models import Connection
 
 pytestmark = pytest.mark.django_db
-User = get_user_model()
 
 
 @pytest.fixture(autouse=True)
@@ -253,7 +251,7 @@ def test_deletion_removes_private_data_and_revokes_all_access(client, user):
     assert not SignInLink.objects.exists()
     assert redeem_link("challenge-0") is None
     assert api.get("/api/me/").status_code in (401, 403)
-    assert other_browser.get(reverse("accounts:profile")).url.startswith(
+    assert other_browser.get(reverse("accounts:profile"))["Location"].startswith(
         reverse("accounts:login")
     )
     assert User.objects.filter(pk=other.pk).exists()
@@ -431,10 +429,11 @@ def test_migration_preserves_existing_fpl_accounts_and_grants_full_grace():
         NewUser = executor.loader.project_state([after]).apps.get_model(
             "accounts", "User"
         )
-        deadline = NewUser.objects.get(pk=pending.pk).onboarding_expires_at
+        deadlines = NewUser.objects.values_list("onboarding_expires_at", flat=True)
+        deadline = deadlines.get(pk=pending.pk)
         assert now + timedelta(days=7) <= deadline <= timezone.now() + timedelta(days=7)
         for user in (linked, previous, team_only):
-            assert NewUser.objects.get(pk=user.pk).onboarding_expires_at is None
+            assert deadlines.get(pk=user.pk) is None
     finally:
         executor = MigrationExecutor(connection)
         executor.migrate(executor.loader.graph.leaf_nodes("accounts"))

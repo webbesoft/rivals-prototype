@@ -1,8 +1,8 @@
 """One FPL readiness rule for browser, API and assistant authorization."""
 
-from django.contrib.auth import get_user_model
 from django.db import transaction
 
+from accounts.models import User
 from rivals.services.init_user_service import InitUserService
 
 
@@ -15,7 +15,7 @@ def has_fpl_setup(user):
 def save_fpl_setup(user, fpl_id, snapshot):
     """Publish the validated team and refresh jobs together, with no HTTP."""
     with transaction.atomic():
-        current = get_user_model().objects.select_for_update().get(pk=user.pk)
+        current = User.objects.select_for_update().get(pk=user.pk)
         if current.fpl_revision != user.fpl_revision:
             raise ValueError("A newer team update has already completed.")
         if str(snapshot.get("id")) != str(fpl_id):

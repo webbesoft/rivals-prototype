@@ -46,7 +46,7 @@ class AccountAdapter(DefaultAccountAdapter):
     def post_login(self, request, user, **kwargs):
         response = super().post_login(request, user, **kwargs)
         if settings.PASSWORDLESS_AUTH_ENABLED and response.status_code == 302:
-            return redirect(destination(request, user, response.url))
+            return redirect(destination(request, user, response["Location"]))
         return response
 
     def get_login_stages(self):

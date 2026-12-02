@@ -185,7 +185,7 @@ class FplApiService:
     def fetch_team_transfers(self, team_id: str) -> dict | None:
         return self.make_request(f"{self.BASE_URL}/entry/{team_id}/transfers/")
 
-    def fetch_team_picks(self, team_id: str, gameweek: int) -> dict | None:
+    def fetch_team_picks(self, team_id: str | int, gameweek: int) -> dict | None:
         return self.make_request(
             f"{self.BASE_URL}/entry/{team_id}/event/{gameweek}/picks/"
         )
@@ -241,7 +241,7 @@ class FplApiService:
             logger.error(f"Could not determine current season: {e}")
             return None
 
-    def fetch_team_basic_info(self, team_id: int) -> dict | None:
+    def fetch_team_basic_info(self, team_id: int | str) -> dict | None:
         return self.make_request(f"{self.BASE_URL}/entry/{team_id}/")
 
     def fetch_elements(self) -> list | None:

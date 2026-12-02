@@ -12,3 +12,6 @@ lint:
 
 mypy:
 	uv run mypy accounts api core rivals rivalspy
+
+ty:
+	uv run ty check

@@ -5,6 +5,8 @@ from decimal import Decimal
 from time import perf_counter
 from unittest.mock import Mock, patch
 
+from django import forms
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.core import signing
@@ -1264,7 +1266,10 @@ def test_rival_selector_is_bounded_searchable_and_keeps_selected_rival(manager, 
     }
     form = DecisionInputForm(data, engine=engine)
     assert form.is_valid(), form.errors
-    choices = list(form.fields["target_rival"].widget.choices)
+    rival_field = form.fields["target_rival"]
+    assert isinstance(rival_field, forms.ModelChoiceField)
+    assert isinstance(rival_field.widget, forms.Select)
+    choices = list(rival_field.widget.choices)
     assert len(choices) == 52  # 50 matches, selected rival and automatic leader.
     assert choices == [
         ("", "Auto: league leader"),
@@ -1272,7 +1277,7 @@ def test_rival_selector_is_bounded_searchable_and_keeps_selected_rival(manager, 
         *((team.pk, team.team_name) for team in teams[:50]),
     ]
     assert (teams[-1].pk, teams[-1].team_name) in choices
-    queryset = form.fields["target_rival"].queryset
+    queryset = rival_field.queryset
     assert rival_choices(queryset, search="Rival 74") == [
         ("", "Auto: league leader"),
         (teams[-1].pk, "Rival 74"),

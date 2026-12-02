@@ -17,7 +17,7 @@ from tests.unit.test_decision_engine import (
 )
 
 
-def planned():
+def planned() -> dict:
     return {"xi": [1, 3, 4, 5, 8, 9, 10, 11, 13, 14, 15], "captain": 15, "vice": 13}
 
 
@@ -192,7 +192,11 @@ def test_invalid_submission_preserves_saved_lineup_and_financial_anchors(
         )
         record.refresh_from_db()
         assert record.planned_lineup == planned()
-        assert float(record.bank) == 1.2 and record.free_transfers == 3
+        assert (
+            record.bank is not None
+            and float(record.bank) == 1.2
+            and record.free_transfers == 3
+        )
         response = client.post(
             reverse("rivals:decisions.lineup"), lineup_post(gameweek=10)
         )
@@ -442,7 +446,7 @@ def test_lineup_only_save_preserves_legacy_financial_anchors(
     row.refresh_from_db()
     assert row.bank_recorded_at == (bank_date or old)
     assert row.free_transfers_recorded_at == old
-    assert float(row.bank) == 1.2 and row.free_transfers == 3
+    assert row.bank is not None and float(row.bank) == 1.2 and row.free_transfers == 3
     assert row.updated_at > old
     after = DecisionEngine(manager, api).load().inputs()
     assert (before["bank"], before["free_transfers"]) == (
@@ -492,7 +496,7 @@ def test_workspace_keeps_a_lineup_saved_during_forecasting(
         squad_ids=list(range(1, 16)),
         planned_lineup=planned(),
     )
-    newer = {**planned(), "captain": 13, "vice": 15}
+    newer: dict = {**planned(), "captain": 13, "vice": 15}
     real_report = DecisionEngine.report
     changed = False
 
@@ -518,7 +522,7 @@ def test_workspace_keeps_a_lineup_saved_during_forecasting(
     }
     assert row.planned_lineup == expected
     assert response.context["report"]["inputs"]["lineup"] == expected
-    assert float(row.bank) == 2.0
+    assert row.bank is not None and float(row.bank) == 2.0
 
 
 @pytest.mark.django_db

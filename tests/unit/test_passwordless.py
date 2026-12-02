@@ -8,7 +8,7 @@ import pytest
 import requests
 from allauth.account.models import EmailAddress
 from allauth.socialaccount.models import SocialAccount, SocialLogin
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import authenticate
 from asgiref.sync import async_to_sync
 from django.core import mail
 from django.core.management import call_command
@@ -19,13 +19,14 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.authtoken.models import Token
 
-from accounts.models import SignInLink
+from accounts.models import SignInLink, User
 from accounts.onboarding import has_fpl_setup
 from accounts.passwordless import issue_link, redeem_link, token_digest
 from rivals.models import Team
 
+from tests.mail import html_body
+
 pytestmark = pytest.mark.django_db
-User = get_user_model()
 
 
 @pytest.fixture(autouse=True)
@@ -70,7 +71,9 @@ def connect_team(user):
 
 
 def emailed_path():
-    return urlsplit(re.search(r"http://testserver/\S+", mail.outbox[-1].body)[0]).path
+    link = re.search(r"http://testserver/\S+", mail.outbox[-1].body)
+    assert link is not None
+    return urlsplit(link[0]).path
 
 
 def confirm_sign_in(client):
@@ -87,9 +90,7 @@ def test_email_request_defers_account_creation_and_requires_confirmation(client)
     assert not User.objects.exists()
     path = emailed_path()
     message = mail.outbox[-1]
-    assert len(message.alternatives) == 1
-    assert message.alternatives[0].mimetype == "text/html"
-    assert f'href="http://testserver{path}"' in message.alternatives[0].content
+    assert f'href="http://testserver{path}"' in html_body(message)
     raw_secret = path.split("/")[-2]
     challenge = SignInLink.objects.get()
     assert challenge.digest == token_digest(raw_secret)
@@ -312,7 +313,7 @@ def test_magic_link_hides_secret_referrer_and_confirmation_accepts_csrf_post():
     issue_link("new@example.com", "/dashboard/")
     response = client.get(emailed_path())
     assert response["Referrer-Policy"] == "no-referrer"
-    page = client.get(response.url)
+    page = client.get(response["Location"])
     assert page["Referrer-Policy"] == "same-origin"
     response = client.post(
         reverse("accounts:magic_confirm"),

@@ -19,8 +19,10 @@ def test_score_context_matches_public_best_xi_and_full_planner(manager, api):
     assert preview["benchmarks"] == report["benchmarks"]
     landing = LandingDataService()
     landing.fpl_api = api
+    best_xi = landing.get_best_xi()
+    assert best_xi is not None
     assert preview["benchmarks"][11]["points"] == pytest.approx(
-        landing.get_best_xi()["expected_points"]
+        best_xi["expected_points"]
     )
     for week in planner_pitch_weeks(preview):
         benchmark = preview["benchmarks"][week["gameweek"]]

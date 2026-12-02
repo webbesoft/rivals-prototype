@@ -25,7 +25,7 @@ from tests.unit.test_decision_engine import (
     isolated,
     manager,
 )
-
+from tests.mail import html_body
 
 def comparison_rows(content):
     rows = re.findall(r"<tr\b[^>]*>(?:(?!<tr\b).)*?</tr>", content, re.S)
@@ -65,7 +65,7 @@ def test_fresh_legacy_report_delivers_both_points_comparisons(
     record.refresh_from_db()
     assert record.delivery_state == "sent" and len(mail.outbox) == 1
     message = mail.outbox[0]
-    rows = comparison_rows(message.alternatives[0].content)
+    rows = comparison_rows(html_body(message))
     first_hold = legacy["baseline"]["lineups"][0]["points"]
     first_plan = legacy["best"]["lineups"][0]["points"] - legacy["best"]["hits"]
     window_plan = legacy["best"]["points"] - legacy["best"]["hits"]

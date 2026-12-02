@@ -1,5 +1,15 @@
+from typing import TypedDict
+
 from django import forms
 from django.core import signing
+
+
+class TransferPlayer(TypedDict):
+    id: int
+    name: str
+    position: int
+    club: str
+    points: list[float]
 
 
 class PlanningInputForm(forms.Form):
@@ -189,9 +199,9 @@ class DecisionInputForm(PlanningInputForm):
         selected_rival = (
             self.data.get("target_rival") if self.is_bound else data["rival_id"]
         )
-        self.fields["target_rival"].widget.choices = rival_choices(
-            rivals, selected=selected_rival
-        )
+        widget = self.fields["target_rival"].widget
+        assert isinstance(widget, forms.Select)
+        widget.choices = rival_choices(rivals, selected=selected_rival)
         self.initial.update(target_league=chosen_id, target_rival=data["rival_id"])
         self.squad_rows = []
         # Slots retain their position when managers update post-deadline holdings.
@@ -259,7 +269,7 @@ class DecisionInputForm(PlanningInputForm):
             season=engine.context["season"],
             decision_gameweek=engine.context["decision_gameweek"],
         ).project(weeks)
-        self.transfer_players = sorted(
+        self.transfer_players: list[TransferPlayer] = sorted(
             [
                 {
                     "id": pid,

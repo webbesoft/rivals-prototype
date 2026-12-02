@@ -1,9 +1,14 @@
 import uuid
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
+
+
+if TYPE_CHECKING:
+    from django.db.models.manager import RelatedManager
 
 
 class DigestSubscription(models.Model):
@@ -184,6 +189,12 @@ class AIUsageEvent(models.Model):
 
 # Create your models here.
 class Team(models.Model):
+    gameweek_data: "RelatedManager[GameweekData]"
+    squad_histories: "RelatedManager[SquadHistory]"
+    season_histories: "RelatedManager[SeasonHistory]"
+    mini_league_teams: "RelatedManager[MiniLeagueTeam]"
+    transfers: "RelatedManager[Transfer]"
+
     fpl_team_id = models.CharField(max_length=255, unique=True)
     team_name = models.CharField(max_length=255)
     manager_name = models.CharField(max_length=255)
@@ -321,6 +332,8 @@ class Player(models.Model):
 
 
 class MiniLeague(models.Model):
+    mini_league_teams: "RelatedManager[MiniLeagueTeam]"
+
     fpl_league_id = models.CharField(max_length=255, unique=True)
     name = models.CharField(max_length=255)
     description = models.TextField(null=True, blank=True)
@@ -837,6 +850,8 @@ class SeasonHistory(models.Model):
 class TransferPlan(models.Model):
     """User's saved transfer plan for simulating future transfers."""
 
+    transfers: "RelatedManager[PlannedTransfer]"
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -970,6 +985,8 @@ class TeamPlanningInput(models.Model):
 
 class LeagueImport(models.Model):
     """Unpublished standings, checkpointed independently of refresh attempts."""
+
+    pages: "RelatedManager[LeagueImportPage]"
 
     league = models.OneToOneField(MiniLeague, on_delete=models.CASCADE)
     stamp = models.CharField(max_length=40)

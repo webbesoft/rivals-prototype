@@ -1,7 +1,7 @@
 import logging
 
 from django.conf import settings
-from django.contrib.auth import authenticate, get_user_model
+from django.contrib.auth import authenticate
 from django.db.models import Q
 from rest_framework import status
 from rest_framework.authtoken.models import Token
@@ -9,6 +9,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from accounts.models import User
 from rivals.models import MiniLeague, Team
 from rivals.services.access_service import (
     TrackingLimitReached,
@@ -28,7 +29,6 @@ from .serializers import (
     UserSerializer,
 )
 
-User = get_user_model()
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +55,7 @@ class LoginView(APIView):
 
         user = authenticate(request, username=email, password=password)
 
-        if user is None:
+        if not isinstance(user, User):
             return Response(
                 {"error": "Invalid credentials."},
                 status=status.HTTP_401_UNAUTHORIZED,

@@ -7,7 +7,6 @@ from datetime import timedelta
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.mail import send_mail
 from django.db import transaction
 from django.template.loader import render_to_string
@@ -15,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 
-from .models import SignInLink
+from .models import SignInLink, User
 from .onboarding import has_fpl_setup
 
 BACKEND = "accounts.backends.AccountBackend"
@@ -41,7 +40,7 @@ def token_digest(token):
 
 def issue_link(email, redirect_to):
     email = email.strip().lower()
-    user = get_user_model().objects.filter(email__iexact=email).first()
+    user = User.objects.filter(email__iexact=email).first()
     if user and not user.is_active:
         return
     token = secrets.token_urlsafe(32)
@@ -96,7 +95,6 @@ def redeem_link(digest):
             used_at=now
         ):
             return None
-        User = get_user_model()
         user, _ = User.objects.get_or_create(
             email__iexact=link.email,
             defaults={

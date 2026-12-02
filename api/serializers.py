@@ -54,10 +54,10 @@ class SignUpSerializer(serializers.Serializer):
             raise serializers.ValidationError("A user with this email already exists.")
         return value
 
-    def validate(self, data):
-        if data["password1"] != data["password2"]:
+    def validate(self, attrs):
+        if attrs["password1"] != attrs["password2"]:
             raise serializers.ValidationError({"password2": "Passwords do not match."})
-        return data
+        return attrs
 
 
 class TeamSerializer(serializers.ModelSerializer):

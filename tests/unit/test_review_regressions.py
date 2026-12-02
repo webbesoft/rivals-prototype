@@ -2,8 +2,8 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier
-from types import SimpleNamespace
-from unittest.mock import patch
+from types import MethodType, SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from django.contrib.auth.models import AnonymousUser
@@ -71,7 +71,7 @@ def test_rejected_ip_does_not_create_rotating_identity_buckets():
 def test_two_simultaneous_reservations_on_existing_sqlite_bucket(tmp_path):
     # File-backed SQLite matches production (shared in-memory cache has different
     # SQLITE_LOCKED behavior and does not use SQLite's busy timeout).
-    database = connections["default"].copy(alias="default")
+    database = connections["default"].copy()
     database.settings_dict = {
         **database.settings_dict,
         "NAME": str(tmp_path / "limits.sqlite3"),
@@ -88,7 +88,7 @@ def test_two_simultaneous_reservations_on_existing_sqlite_bucket(tmp_path):
         barrier = Barrier(2)
 
         def reserve():
-            local = database.copy(alias="default")
+            local = database.copy()
             connections["default"] = local
             try:
                 local.ensure_connection()
@@ -118,11 +118,20 @@ def test_trusted_proxy_preserves_distinct_clients_and_ignores_untrusted_headers(
         await middleware(
             {
                 "type": "http",
+                "asgi": {"version": "3.0", "spec_version": "2.3"},
+                "http_version": "1.1",
+                "method": "GET",
+                "scheme": "http",
+                "path": "/",
+                "raw_path": b"/",
+                "query_string": b"",
+                "root_path": "",
+                "server": ("localhost", 80),
                 "client": (peer, 80),
                 "headers": [(b"x-forwarded-for", forwarded.encode())],
             },
-            None,
-            None,
+            AsyncMock(),
+            AsyncMock(),
         )
         return observed[0]
 
@@ -282,7 +291,7 @@ def test_chip_advice_checks_fit_xi_candidates_and_qualifying_recovery_weeks():
     )
     from rivals.services.decision_engine import DecisionEngine
 
-    engine.best_xi = lambda week: DecisionEngine.best_xi(engine, week)
+    engine.best_xi = MethodType(DecisionEngine.best_xi, engine)
     engine.projections[1] = {week: 13 for week in weeks}
     engine.projections[2].update({21: 10, 22: 12})
     for week, ids in blanks.items():

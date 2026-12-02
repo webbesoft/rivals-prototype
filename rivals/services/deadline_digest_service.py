@@ -305,6 +305,7 @@ def generate_digest(record_id, generation):
         if (
             report["season"] != record.season
             or report["gameweek"] != record.gameweek
+            or deadline is None
             or deadline <= timezone.now()
         ):
             skip(record, "The gameweek changed; obsolete advice was not sent.")

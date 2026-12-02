@@ -1,4 +1,5 @@
 import uuid
+from typing import TYPE_CHECKING
 
 from django.contrib.auth.models import AbstractUser
 from django.db import models
@@ -10,8 +11,15 @@ from .lifecycle import onboarding_deadline
 from .timezones import validate_timezone
 
 
-# Create your models here.
+if TYPE_CHECKING:
+    from django.db.models.manager import RelatedManager
+    from rivals.models import TrackedTeam, UserMiniLeague
+
+
 class User(AbstractUser):
+    customminileagues: "RelatedManager[UserMiniLeague]"
+    tracked_teams: "RelatedManager[TrackedTeam]"
+
     fpl_id = models.CharField(max_length=30, null=True)
     fpl_revision = models.PositiveBigIntegerField(default=0)
     email = models.EmailField(unique=True)
@@ -75,7 +83,8 @@ class User(AbstractUser):
     def __str__(self):
         return self.email
 
-    class Meta(AbstractUser.Meta):
+    # Django exposes the abstract model’s Meta.
+    class Meta(AbstractUser.Meta):  # ty: ignore[missing-attribute]
         constraints = [
             models.UniqueConstraint(
                 Lower("email"), name="accounts_user_email_ci_unique"

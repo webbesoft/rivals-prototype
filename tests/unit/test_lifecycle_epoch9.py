@@ -3,9 +3,10 @@ import re
 from unittest.mock import patch
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
+
+from accounts.models import User
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -14,8 +15,9 @@ from accounts.tasks import init_user_data_task
 from accounts.tokens import password_reset_token_generator
 from rivals.models import MiniLeague, Team, UserMiniLeague
 
+from tests.mail import html_body
+
 pytestmark = pytest.mark.django_db
-User = get_user_model()
 
 
 @pytest.fixture
@@ -116,13 +118,10 @@ def test_password_recovery_round_trip(client, manager):
     response = client.post(reverse("accounts:password_reset"), {"email": manager.email})
     assert response.url == reverse("accounts:login")
     assert len(mail.outbox) == 1
-    link = re.search(r"https://rivals.example.org(/\S+)", mail.outbox[0].body).group(1)
-    assert len(mail.outbox[0].alternatives) == 1
-    assert mail.outbox[0].alternatives[0].mimetype == "text/html"
-    assert (
-        f'href="https://rivals.example.org{link}"'
-        in mail.outbox[0].alternatives[0].content
-    )
+    match = re.search(r"https://rivals.example.org(/\S+)", mail.outbox[0].body)
+    assert match is not None
+    link = match.group(1)
+    assert f'href="https://rivals.example.org{link}"' in html_body(mail.outbox[0])
     response = client.get(link)
     assert response.status_code == 302  # Django removes the token from the URL.
     confirm = response.url

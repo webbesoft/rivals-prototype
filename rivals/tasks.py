@@ -462,7 +462,10 @@ def refresh_tick():
                 if (
                     not previous_input
                     or not previous_input.last_success_at
-                    or previous_input.last_success_at < final_event.finalised_at
+                    or (
+                        final_event.finalised_at is not None
+                        and previous_input.last_success_at < final_event.finalised_at
+                    )
                 ):
                     enqueue_refresh(kind, team_id, force=True, context=context)
         enqueue_refresh("achievements", team_id, context=context)
@@ -489,7 +492,10 @@ def refresh_tick():
             and (
                 not state
                 or not state.last_success_at
-                or state.last_success_at < final_event.finalised_at
+                or (
+                    final_event.finalised_at is not None
+                    and state.last_success_at < final_event.finalised_at
+                )
             )
         )
         enqueue_refresh("league", league_id, context=context, force=needs_final)

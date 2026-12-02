@@ -1,16 +1,15 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.test import Client, RequestFactory
 from django.urls import reverse
 
+from accounts.models import User
 from core.middleware import BlockScannerMiddleware
 from rivals.models import MiniLeague, MiniLeagueTeam, Team, UserMiniLeague
 from rivals.services.init_user_service import InitUserService
 from rivals.services.mini_league_sync_service import MiniLeagueSyncService
 
-User = get_user_model()
 
 
 @pytest.fixture
@@ -80,7 +79,7 @@ class TestFplIdUpdateAndSync:
         )
 
         assert response.status_code == 302
-        assert response.url == reverse("rivals:dashboard")
+        assert response["Location"] == reverse("rivals:dashboard")
 
         auth_user.refresh_from_db()
         assert auth_user.team is not None
@@ -133,7 +132,7 @@ class TestFplIdUpdateAndSync:
         )
 
         assert response.status_code == 302
-        assert response.url == reverse("accounts:profile")
+        assert response["Location"] == reverse("accounts:profile")
 
         auth_user.refresh_from_db()
         assert auth_user.fpl_id == "11111"
@@ -298,7 +297,7 @@ class TestMiniLeagueSyncPruning:
 
         assert success is True
         assert league.mini_league_teams.count() == 1
-        assert league.mini_league_teams.first().team == team_current
+        assert league.mini_league_teams.get().team == team_current
 
     @patch("rivals.services.fpl_api_service.FplApiService.fetch_current_season")
     @patch("rivals.services.fpl_api_service.FplApiService.fetch_mini_league")

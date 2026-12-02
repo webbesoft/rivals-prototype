@@ -1,6 +1,6 @@
 import logging
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NotRequired, Optional, TypedDict
 
 from django.core.cache import cache
 from django.db.models import Case, Count, F, IntegerField, Q, Value, When
@@ -12,6 +12,22 @@ from rivals.services.gameweek_context_service import GameweekContextService
 logger = logging.getLogger(__name__)
 
 TOTAL_GAMEWEEKS = 38
+
+
+class LeagueProjection(TypedDict):
+    team_id: int | None
+    team_name: str
+    manager_name: str
+    current_rank: int
+    current_points: int
+    pace_ppg: float
+    projected_points: int
+    projected_overall_rank: int
+    projected_rank: NotRequired[int]
+    rank_change: NotRequired[int]
+    gap_to_leader: NotRequired[int]
+    gap_to_podium: NotRequired[int]
+
 
 # Historical FPL calibration curve: (Final Points, Overall Rank)
 # Derived from end-of-season historical distributions across 10M+ managers
@@ -322,7 +338,7 @@ class ProjectionService:
         if not mlts:
             return {"league_id": mini_league.id, "standings": [], "total_teams": 0}
 
-        team_projections = []
+        team_projections: list[LeagueProjection] = []
         for mlt in mlts:
             team = mlt.team
             curr_pts = mlt.total_points or (team.current_total_points if team else 0)

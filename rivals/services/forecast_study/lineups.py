@@ -8,7 +8,7 @@ from datetime import datetime
 from ..component_forecast import ComponentForecast, poisson_floor
 from ..player_forecast import number
 from .sources import club_key, normal
-from .team_goals import allocate, reprice
+from .team_goals import PlayerLeg, allocate, reprice
 
 NAME = "club-minutes"
 
@@ -128,7 +128,7 @@ def rest_load(pid, f, history, events, prior_legs):
 def adjust(
     frame,
     f,
-    rows,
+    rows: dict[str, PlayerLeg],
     players,
     means,
     events,
@@ -139,7 +139,7 @@ def adjust(
 ):
     from .team_goals import weights
 
-    changed = {}
+    changed: dict[str, PlayerLeg] = {}
     reserves = {}
     for i, club in enumerate((f["team_h"], f["team_a"])):
         ids = [pid for pid in rows if players[pid]["team"] == club]
@@ -227,19 +227,19 @@ def adjust(
                 assists=a * 3,
                 clean_sheet=cs * cs_points,
             )
-            changed[pid] = dict(
-                old,
-                start=start,
-                play=start + cameo,
-                sixty=sixty,
-                minutes=minutes,
-                goals=g,
-                assists=a,
-                components=comp,
-                clean_sheet=cs,
-                bonus=comp["bonus"],
-                dc=comp["defensive_contribution"] / 2,
-            )
+            changed[pid] = {
+                **old,
+                "start": start,
+                "play": start + cameo,
+                "sixty": sixty,
+                "minutes": minutes,
+                "goals": g,
+                "assists": a,
+                "components": comp,
+                "clean_sheet": cs,
+                "bonus": comp["bonus"],
+                "dc": comp["defensive_contribution"] / 2,
+            }
             if pos in (1, 2):
                 comp["conceded"] = -sum(
                     w * poisson_floor(means[1 - i] * m / 90, 2) for m, w in dist

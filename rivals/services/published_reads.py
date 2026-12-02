@@ -47,7 +47,7 @@ def stamp(name, updated_at=None, expires_at=None, seconds=1800):
         "status": (
             "missing"
             if not updated_at
-            else "fresh" if expiry > timezone.now() else "stale"
+            else "fresh" if expiry is not None and expiry > timezone.now() else "stale"
         ),
     }
 
@@ -440,7 +440,9 @@ class PublishedReads:
                     else None
                 ),
                 "gameweek_points": (
-                    profile.payload.get("summary_event_points") if event else None
+                    profile.payload.get("summary_event_points")
+                    if profile and event
+                    else None
                 ),
                 "bank": {
                     "value": bank / 10 if bank is not None else None,

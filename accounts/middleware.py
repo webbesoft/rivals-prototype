@@ -1,6 +1,6 @@
+from inspect import iscoroutinefunction
 from urllib.parse import urlencode
 
-from asgiref.sync import iscoroutinefunction
 from django.conf import settings
 from django.shortcuts import redirect
 from django.urls import reverse

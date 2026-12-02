@@ -122,6 +122,8 @@ def by_club(players):
 class FixtureReference(CalibratedComponentForecast):
     """Evaluate one leg while preserving the original weekly rotation factor."""
 
+    double_clubs: dict[int, bool]
+
     def minutes(self, pid, offset=0, double=False):
         return super().minutes(
             pid, offset, self.double_clubs.get(self.players[pid]["team"], False)
@@ -162,9 +164,9 @@ def predict(frame):
         ]
         counts = Counter(t for f in fixtures for t in (f["team_h"], f["team_a"]))
         model.double_clubs = {t: n > 1 for t, n in counts.items()}
-        legs = {}
+        legs: dict[str, dict] = {}
         for f in sorted(fixtures, key=lambda v: (v.get("kickoff_time") or "", v["id"])):
-            rows = {}
+            rows: dict[str, team_goals.PlayerLeg] = {}
             for home, club in ((True, f["team_h"]), (False, f["team_a"])):
                 model.fixtures[club, week] = [(f, home)]
                 for pid in clubs[club]:

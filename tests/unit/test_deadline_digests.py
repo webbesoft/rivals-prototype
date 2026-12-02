@@ -32,7 +32,7 @@ from rivals.services.deadline_digest_service import (
 )
 from rivals.services.decision_engine import DecisionEngine
 from tests.unit.test_decision_engine import NOW, api, manager
-
+from tests.mail import html_body
 
 @pytest.fixture(autouse=True)
 def isolated(settings):
@@ -294,7 +294,7 @@ def test_multipart_delivery_is_once_and_visually_leads_with_forecast(
     assert len(mail.outbox) == 1
     message = mail.outbox[0]
     assert message.to == [subscriber.email] and "AI briefing" in message.subject
-    html = message.alternatives[0].content
+    html = html_body(message)
     assert html.index("Predicted squad points") < html.index(
         "Fixtures and playing-time risks"
     )
@@ -394,7 +394,7 @@ def test_worker_email_uses_recipient_timezone_without_changing_schedule(
         deliver_digest.now(str(record.pk))
         assert timezone.get_current_timezone_name() == "Pacific/Auckland"
     message = mail.outbox[0]
-    for content in (message.body, message.alternatives[0].content):
+    for content in (message.body, html_body(message)):
         assert deadline in content and prepared in content
     record.refresh_from_db()
     assert record.deadline == NOW + timedelta(hours=4)
@@ -685,7 +685,7 @@ def test_scheduled_email_uses_own_key_and_shared_usage_limits(connected, report,
         "rivals.services.deadline_digest_service.FplApiService", return_value=api
     ):
         deliver_digest.now(str(record.pk))
-    html = mail.outbox[0].alternatives[0].content
+    html = html_body(mail.outbox[0])
     assert "AI selected these priorities" in html
     assert "AIza_Digest" not in html and "AIza_Digest" not in mail.outbox[0].body
     assert record.ai_briefing.evidence[0]["title"] in html
@@ -740,7 +740,7 @@ def test_key_removal_during_connection_drops_ai_priorities(connected, report, ap
         patch.object(backend, "open", side_effect=lambda: disconnect(connected)),
     ):
         deliver_digest.now(str(record.pk))
-    html = mail.outbox[0].alternatives[0].content
+    html = html_body(mail.outbox[0])
     assert "AI selected these priorities" not in html
     assert "AI priorities are unavailable" in html
     assert "Fixtures and playing-time risks" in html

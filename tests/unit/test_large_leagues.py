@@ -474,6 +474,7 @@ def test_new_first_page_excludes_older_pages_and_newest_duplicate_wins(manager):
 
 def test_summary_serializer_and_json_renderer_expose_published_rows(manager):
     from api.serializers import MiniLeagueDetailSerializer
+    from rest_framework.response import Response
     from rest_framework.renderers import JSONRenderer
 
     user, league = manager
@@ -494,6 +495,7 @@ def test_summary_serializer_and_json_renderer_expose_published_rows(manager):
             HTTP_ACCEPT="application/json",
         )
     assert response.status_code == 200
+    assert isinstance(response, Response)
     assert JSONRenderer().render(response.data)
     assert response.json()["leaders"] == page()["standings"]["results"]
 

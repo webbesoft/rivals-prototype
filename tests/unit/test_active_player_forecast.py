@@ -96,7 +96,9 @@ def test_opt_in_recalculates_plans_and_consistently_updates_ui_consumers(manager
         assert "Revised component model" in html
         landing = LandingDataService()
         landing.fpl_api = api
-        assert landing.get_best_xi()["expected_points"] == pytest.approx(
+        best_xi = landing.get_best_xi()
+        assert best_xi is not None
+        assert best_xi["expected_points"] == pytest.approx(
             revised.best_xi(11)["points"]
         )
         analysis = TeamAnalysisService(api=api)

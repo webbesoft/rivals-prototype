@@ -18,7 +18,9 @@ def _session_digest(request):
     if not request.session.session_key:
         request.session.save()
     return salted_hmac(
-        "passkey-session", request.session.session_key, algorithm="sha256"
+        "passkey-session",
+        request.session.session_key,
+        algorithm="sha256",  # ty: ignore[unknown-argument]  # django-types omits the algorithm keyword.
     ).hexdigest()
 
 

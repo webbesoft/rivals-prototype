@@ -1,5 +1,46 @@
 """Chip opportunities reconciled with the squad ledger."""
 
+from typing import NotRequired, Required, TypedDict
+
+
+class ChipWeek(TypedDict):
+    week: int
+    xi: list[int]
+    points: float
+    blanks: int
+    captain: int
+    captain_points: float
+    baseline_captain_points: NotRequired[float]
+    bench: list[int]
+    bench_points: float
+    missing: int
+
+
+class FreeHitComparison(ChipWeek):
+    benchmark_points: float
+    gain: float
+    temporary_blank: bool
+
+
+class ChipAdvice(TypedDict, total=False):
+    chip: Required[str]
+    status: Required[str]
+    gameweek: Required[int]
+    detail: Required[str]
+    player: str
+    projected_points: float
+    extra_points: float
+    projected_gain: float | None
+    squad_points: float | None
+    benchmark_points: float | None
+    concern_count: int
+    squad_health: list[bool]
+    expiry_gameweek: int
+    deadlines_remaining: int
+    available: bool
+    used_gameweek: int | None
+
+
 CHIP_NAMES = {
     "Triple Captain": "3xc",
     "Bench Boost": "bboost",
@@ -20,7 +61,7 @@ def chip_advice(engine, baseline):
             and engine.risk[pid] <= 0.45
         )
 
-    weeks = []
+    weeks: list[ChipWeek] = []
     for lineup in baseline["lineups"]:
         week = lineup["gameweek"]
         bench = [pid for pid in engine.ids if pid not in lineup["xi"]]
@@ -48,10 +89,10 @@ def chip_advice(engine, baseline):
     # Each half has its own chips. A stronger GW20 opportunity cannot justify
     # saving a first-half chip past its last usable deadline in GW19.
     weeks = [w for w in weeks if w["week"] <= expiry]
-    advice = []
+    advice: list[ChipAdvice] = []
     # Compare reliable captain options first; an injured star must not hide a
     # slightly lower, fit player's strong chip opportunity in another week.
-    captains = [
+    captains: list[ChipWeek] = [
         {
             **w,
             "captain": pid,
@@ -132,7 +173,7 @@ def chip_advice(engine, baseline):
             ),
         }
     )
-    comparisons = []
+    comparisons: list[FreeHitComparison] = []
     for week in weeks:
         benchmark = engine.best_xi(week["week"])
         if benchmark is None:
@@ -160,13 +201,12 @@ def chip_advice(engine, baseline):
         and (current <= 19 or w["temporary_blank"])
     ]
     opportunity = max(qualifying or comparisons, key=lambda w: w["gain"], default=None)
-    strong_fh = bool(qualifying)
     advice.append(
         {
             "chip": "Free Hit",
             "status": (
                 ("Review now" if opportunity["week"] == current else "Plan ahead")
-                if strong_fh
+                if qualifying and opportunity is not None
                 else "Hold for now"
             ),
             "gameweek": opportunity["week"] if opportunity else current,

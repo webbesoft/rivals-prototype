@@ -15,6 +15,11 @@ def number(value, default=0.0):
 
 
 class PlayerForecast:
+    cache_identity: str
+    display_name: str
+    experimental: bool
+    configured_model: str
+    method: str
     version = MODEL_VERSION
 
     def __init__(self, players, fixtures, scoring_gameweek):

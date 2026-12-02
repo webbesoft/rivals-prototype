@@ -298,7 +298,8 @@ def test_forecast_failure_is_retryable_without_rolling_back_core_publications(fa
     capture.refresh_from_db()
     core.refresh_from_db()
     assert core.status == "ok" and capture.status == "error"
-    assert capture.lease_until is None and capture.next_attempt_at > NOW
+    assert capture.lease_until is None
+    assert capture.next_attempt_at is not None and capture.next_attempt_at > NOW
     assert FplSnapshot.objects.filter(key__in=["bootstrap", "fixtures"]).count() == 2
 
 

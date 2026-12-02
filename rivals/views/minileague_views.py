@@ -109,7 +109,7 @@ def mini_league_create(request):
 @require_POST
 @rate_limit("league_add")
 def mini_league_store(request):
-    from django.contrib.auth import get_user_model
+    from accounts.models import User
     from django.db import transaction
 
     from rivals.models import UserMiniLeague
@@ -123,7 +123,7 @@ def mini_league_store(request):
 
     try:
         with transaction.atomic():
-            user = get_user_model().objects.select_for_update().get(pk=request.user.pk)
+            user = User.objects.select_for_update().get(pk=request.user.pk)
             existing = accessible_leagues(user).filter(fpl_league_id=fpl_id).exists()
             if not existing and not user.can_add_mini_league:
                 raise ValueError("You can add up to 10 mini-leagues.")

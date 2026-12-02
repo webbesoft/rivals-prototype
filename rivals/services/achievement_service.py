@@ -2,6 +2,8 @@
 
 from collections import defaultdict
 
+from typing import TypedDict
+
 from django.db import transaction
 from django.db.models import Q
 from django.urls import reverse
@@ -18,7 +20,16 @@ from rivals.models import (
 )
 from .access_service import accessible_leagues
 
-CATALOGUE = {
+
+class AchievementDefinition(TypedDict):
+    name: str
+    symbol: str
+    tiers: tuple[int, ...]
+    rule: str
+    unit: str
+
+
+CATALOGUE: dict[str, AchievementDefinition] = {
     "centurion": {
         "name": "Centurion",
         "symbol": "100",
@@ -239,8 +250,12 @@ def evaluate_team(team, season, *, publication_guard=None):
     missing_squads = []
     for week in range(start, last + 1):
         event, row = final.get(week), history.get(week)
-        ready = bool(event and row and row.updated_at >= event.finalised_at)
-        if not ready:
+        if (
+            not event
+            or not row
+            or event.finalised_at is None
+            or row.updated_at < event.finalised_at
+        ):
             greens.append((week, None))
             averages.append((week, None))
             continue
@@ -260,6 +275,7 @@ def evaluate_team(team, season, *, publication_guard=None):
             and previous
             and previous.overall_rank
             and prior_event
+            and prior_event.finalised_at is not None
             and previous.updated_at >= prior_event.finalised_at
         )
         greens.append(
@@ -510,7 +526,7 @@ def cabinet(user, team, season):
         "achievement_cards": cards,
         "achievement_evaluated_at": state.evaluated_at if state else None,
         "achievement_season": season,
-        "achievement_earned_count": sum(c["earned"] for c in cards),
+        "achievement_earned_count": sum(1 for card in cards if card["earned"]),
     }
 
 

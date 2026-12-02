@@ -1,6 +1,6 @@
-from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 
+from accounts.models import User
 from rivals.services.fpl_api_service import FplApiService
 from rivals.services.league_membership_service import (
     account_leagues,
@@ -21,12 +21,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        user = (
-            get_user_model()
-            .objects.filter(pk=options["user_id"])
-            .select_related("team")
-            .first()
-        )
+        user = User.objects.filter(pk=options["user_id"]).select_related("team").first()
         if not user or not user.team:
             raise CommandError("User must have a linked FPL team")
         api = FplApiService()
@@ -34,7 +29,7 @@ class Command(BaseCommand):
         profile = api.fetch_team_basic_info(user.team.fpl_team_id)
         try:
             current = account_leagues(profile)
-            if str(profile.get("id")) != str(user.team.fpl_team_id):
+            if profile is None or str(profile.get("id")) != str(user.team.fpl_team_id):
                 raise ValueError("FPL profile does not match the linked team")
         except ValueError as exc:
             raise CommandError(str(exc)) from exc

@@ -3,7 +3,6 @@ from datetime import datetime, timedelta, timezone as dt_timezone
 from types import SimpleNamespace
 
 import pytest
-from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.http import HttpResponse
@@ -12,6 +11,7 @@ from django.test import Client, RequestFactory
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.models import User
 from accounts.middleware import timezone_middleware
 from accounts.timezones import validate_timezone
 from rivals.models import DeadlineDigest
@@ -23,7 +23,7 @@ DEADLINE = datetime(2026, 11, 21, 11, tzinfo=dt_timezone.utc)
 @pytest.fixture
 def account(db, settings):
     settings.PASSWORDLESS_AUTH_ENABLED = False
-    return get_user_model().objects.create_user(
+    return User.objects.create_user(
         username="timezone-manager",
         email="timezone@example.com",
         password="Timezone-password-123",
@@ -138,7 +138,7 @@ def test_invalid_browser_timezone_is_rejected_without_saving(client, account):
 )
 def test_request_timezone_localizes_template_times_and_resets(zone, instant, expected):
     request = RequestFactory().get("/")
-    request.user = SimpleNamespace(timezone=zone)
+    request.user = User(timezone=zone)
 
     def response(_request):
         return HttpResponse(
@@ -160,11 +160,11 @@ def test_anonymous_invalid_and_failed_requests_do_not_leak_timezone():
         return HttpResponse(timezone.get_current_timezone_name())
 
     with timezone.override("Europe/Paris"):
-        for user in [AnonymousUser(), SimpleNamespace(timezone="Mars/Olympus")]:
+        for user in [AnonymousUser(), User(timezone="Mars/Olympus")]:
             request.user = user
             assert timezone_middleware(response)(request).content == b"UTC"
             assert timezone.get_current_timezone_name() == "Europe/Paris"
-        request.user = SimpleNamespace(timezone="Africa/Harare")
+        request.user = User(timezone="Africa/Harare")
 
         def fail(_request):
             assert timezone.get_current_timezone_name() == "Africa/Harare"

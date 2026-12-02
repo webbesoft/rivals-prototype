@@ -3,6 +3,7 @@
 import math
 from collections import defaultdict
 from statistics import mean
+from typing import TypedDict
 
 from .calibrated_component_forecast import (
     CalibratedComponentForecast,
@@ -12,6 +13,14 @@ from .component_forecast import ComponentForecast
 from .forecast_evaluation import candidate_scores, top_projected
 from .forecast_ridge import solve
 from .player_forecast import PlayerForecast
+
+
+class CalibrationScore(TypedDict):
+    strength_power: float
+    mean_weekly_rmse: float
+    mean_weekly_deviance: float
+    training_parameters: dict
+    weeks: list[dict]
 
 
 def model(frame, parameters):
@@ -135,7 +144,7 @@ def select_parameters(
         frame["calibration_candidate_pool"] = candidate_pool(frame)
     training = [f for f in frames if f["season"] in fit_seasons]
     selection = [f for f in frames if f["season"] in selection_seasons]
-    scores = []
+    scores: list[CalibrationScore] = []
     for power in powers:
         parameters = fit_parameters(training, strength_power=power, penalty=penalty)
         weekly = []

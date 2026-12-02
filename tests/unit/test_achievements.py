@@ -598,7 +598,9 @@ def test_checked_squad_refresh_replaces_final_scores_but_provisional_does_not(te
     sync = TeamSyncService(team)
     checked_at = rows[0].updated_at
     api.fetch_bootstrap_static.return_value["events"][0]["data_checked"] = False
-    api.fetch_gameweek_live.return_value["elements"][0]["stats"]["total_points"] = 99
+    stats = api.fetch_gameweek_live.return_value["elements"][0]["stats"]
+    assert isinstance(stats, dict)
+    stats["total_points"] = 99
     rows, notice = service.load(SEASON, 1, refresh_final=True)
     assert notice == "Final results are awaiting verification."
     assert rows[0].gameweek_points == 9
@@ -910,5 +912,5 @@ def test_evaluation_failure_preserves_awards_and_schedules_retry(team):
         refresh_resource.now(key, 1)
     state = SyncState.objects.get(key=key)
     assert state.status == "error"
-    assert state.next_attempt_at > timezone.now()
+    assert state.next_attempt_at is not None and state.next_attempt_at > timezone.now()
     assert active(team, "centurion").exists()

@@ -3,13 +3,13 @@ from unittest.mock import patch
 
 import pytest
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.db import connection
 from django.db.backends.sqlite3.base import DatabaseWrapper
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from accounts.models import User
 from rivals.models import MiniLeague, MiniLeagueTeam, SyncState, Team, UserMiniLeague
 from rivals.services.league_membership_service import reconcile_memberships
 from rivals.services.refresh_service import enqueue_refresh
@@ -19,7 +19,7 @@ from rivals.tasks import ingest
 @pytest.fixture
 def owner(db):
     team = Team.objects.create(fpl_team_id="123", team_name="Current XI")
-    return get_user_model().objects.create_user(
+    return User.objects.create_user(
         username="owner", email="owner@example.com", team=team
     )
 
@@ -127,13 +127,13 @@ def test_legacy_cleanup_is_dry_run_then_apply_and_preserves_manual_rows(owner):
 
 def test_profile_worker_reconciles_memberships(owner):
     old = membership(owner, 9, "legacy")
-    shared_owner = get_user_model().objects.create_user(
+    shared_owner = User.objects.create_user(
         username="shared", email="shared@example.com", team=owner.team
     )
     shared_old = membership(shared_owner, 19, "legacy")
     manual = membership(shared_owner, 20, "manual")
     other_team = Team.objects.create(fpl_team_id="456", team_name="Other XI")
-    other_owner = get_user_model().objects.create_user(
+    other_owner = User.objects.create_user(
         username="other", email="other@example.com", team=other_team
     )
     unrelated = membership(other_owner, 39, "legacy")
@@ -195,12 +195,16 @@ def test_fresh_or_busy_refresh_does_not_acquire_a_write_transaction(busy):
 
 @pytest.mark.django_db
 def test_wal_allows_readers_during_atomic_publication(tmp_path):
-    config = {**settings.DATABASES["default"], "NAME": str(tmp_path / "shared.sqlite3")}
+    config: dict = {
+        **settings.DATABASES["default"],
+        "NAME": str(tmp_path / "shared.sqlite3"),
+    }
     writer = DatabaseWrapper(config, alias="wal_writer")
     reader = DatabaseWrapper(config, alias="wal_reader")
     try:
         with writer.cursor() as cursor:
-            assert cursor.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+            cursor.execute("PRAGMA journal_mode")
+            assert cursor.fetchone() == ("wal",)
             cursor.execute("CREATE TABLE standings (points INTEGER)")
             cursor.execute("INSERT INTO standings VALUES (100)")
         reader.ensure_connection()
@@ -208,10 +212,12 @@ def test_wal_allows_readers_during_atomic_publication(tmp_path):
             cursor.execute("BEGIN IMMEDIATE")
             cursor.execute("UPDATE standings SET points=200")
         with reader.cursor() as cursor:
-            assert cursor.execute("SELECT points FROM standings").fetchone()[0] == 100
+            cursor.execute("SELECT points FROM standings")
+            assert cursor.fetchone() == (100,)
         writer.commit()
         with reader.cursor() as cursor:
-            assert cursor.execute("SELECT points FROM standings").fetchone()[0] == 200
+            cursor.execute("SELECT points FROM standings")
+            assert cursor.fetchone() == (200,)
     finally:
         writer.close()
         reader.close()

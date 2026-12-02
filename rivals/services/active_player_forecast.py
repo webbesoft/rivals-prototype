@@ -129,6 +129,6 @@ def build_player_forecast(
     model.experimental = True
     model.method = "Expected minutes, underlying xG/xA and individual scoring components, with damped team strengths and fitted attacker calibration."
     model.configured_model = configured
-    if configured == "reviewed":
+    if isinstance(model, reviewed.ReviewedPlayerForecast):
         model.load_reviewed_points(season, decision_gameweek, fixtures)
     return model

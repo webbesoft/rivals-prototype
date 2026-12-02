@@ -58,10 +58,10 @@ def delete_account(user_id):
 
 def delete_expired_accounts(*, now=None, limit=100, dry_run=False):
     """Recheck eligibility under the same user lock used to publish FPL setup."""
+    from .models import User
     from .onboarding import has_fpl_setup
 
     now = now or timezone.now()
-    User = get_user_model()
     candidates = list(
         User.objects.filter(
             onboarding_expires_at__lte=now, is_staff=False, is_superuser=False

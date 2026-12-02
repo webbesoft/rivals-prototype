@@ -138,9 +138,8 @@ def prepare_forecast(bootstrap, fixtures, *, captured_at=None, histories=None):
     frame["challenger_details"] = {
         p["id"]: challenger.components(p["id"], week) for p in players
     }
-    frame["challenger_details_by_model"] = {
-        ComponentForecast.version: frame["challenger_details"]
-    }
+    details_by_model = {ComponentForecast.version: frame["challenger_details"]}
+    frame["challenger_details_by_model"] = details_by_model
     for name, parameters in (
         (CalibratedComponentForecast.version, frame["revised_parameters"]),
         (
@@ -157,13 +156,14 @@ def prepare_forecast(bootstrap, fixtures, *, captured_at=None, histories=None):
             season=frame["season"],
             parameters=parameters,
         )
-        frame["challenger_details_by_model"][name] = {
+        details_by_model[name] = {
             p["id"]: revised.components(p["id"], week) for p in players
         }
     frame["model_config"] = dict(COMPONENT_CONFIG)
     frame["model_fingerprint"] = shadow_fingerprint(frame["revised_parameters"])
     frame["comparison_fingerprint"] = model_fingerprint()
-    frame["promotion_policy"] = promotion_policy(EXPERIMENT_VERSION)
+    policy = promotion_policy(EXPERIMENT_VERSION)
+    frame["promotion_policy"] = policy
     frame["history_usage"] = {
         pid: {
             "has_usable_history": bool(challenger.histories.get(pid)),
@@ -173,7 +173,7 @@ def prepare_forecast(bootstrap, fixtures, *, captured_at=None, histories=None):
     }
     groups = groups_for_frame(players, fixtures, week, frame["histories"])
     frame["history_coverage"] = coverage(groups, challenger.players)
-    k = frame["promotion_policy"]["primary_top_k"]
+    k = policy["primary_top_k"]
     frame["candidate_history_coverage"] = {
         name: coverage(groups, top_projected(values, k))
         for name, values in predictions.items()
@@ -202,7 +202,7 @@ def publish_forecast(prepared, *, publication_guard=None, version=EXPERIMENT_VER
     captured, deadline = parse_datetime(frame["captured_at"]), parse_datetime(
         frame["deadline"]
     )
-    if captured >= deadline:
+    if captured is None or deadline is None or captured >= deadline:
         return False
     identity = {
         "season": frame["season"],

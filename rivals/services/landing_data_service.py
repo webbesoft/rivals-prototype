@@ -1,5 +1,5 @@
 import logging
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, TypedDict
 
 from django.core.cache import cache
 
@@ -15,6 +15,12 @@ from .gameweek_context_service import GameweekContextService
 logger = logging.getLogger(__name__)
 
 
+class Matchup(TypedDict):
+    team: str
+    opponent: str
+    difficulty: int
+
+
 class LandingDataService:
     """Service to aggregate public FPL data for the landing page."""
 
@@ -22,7 +28,7 @@ class LandingDataService:
         self.fpl_api = FplApiService(snapshot_only=True)
         self.cache_timeout = 900  # 15 minutes
 
-    def get_current_gameweek(self) -> int:
+    def get_current_gameweek(self) -> int | None:
         """Get the current active gameweek."""
         cache_key = "landing_current_gameweek"
         cached = cache.get(cache_key)
@@ -241,7 +247,7 @@ class LandingDataService:
         cache.set(cache_key, trends, self.cache_timeout)
         return trends
 
-    def get_fixture_difficulty_highlights(self) -> Dict[str, List[Dict]]:
+    def get_fixture_difficulty_highlights(self) -> dict[str, list[Matchup]]:
         """Get best and worst upcoming fixtures dynamically from live FPL fixture data."""
         cache_key = "landing_fixture_highlights"
         cached = cache.get(cache_key)
@@ -267,7 +273,7 @@ class LandingDataService:
         next_event = min(f["event"] for f in upcoming)
         next_gw_fixtures = [f for f in upcoming if f["event"] == next_event]
 
-        team_matchups = []
+        team_matchups: list[Matchup] = []
         for fix in next_gw_fixtures:
             home_id = fix.get("team_h")
             away_id = fix.get("team_a")

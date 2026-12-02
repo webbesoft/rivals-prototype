@@ -78,6 +78,7 @@ def test_preview_save_roll_and_reselect(client, manager, api):
             ]
             == "hold"
         )
+        assert saved is not None
         client.post(reverse("rivals:decisions.select", args=[saved.pk]))
         assert TeamPlanningInput.objects.get().active_decision_id == saved.pk
         assert DecisionRecord.objects.count() == 2

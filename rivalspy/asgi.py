@@ -18,7 +18,9 @@ class DisconnectSafeASGIHandler(ASGIHandler):
     async def run_get_response(self, request):
         # A cancelled sync middleware call can leak its executor into request_finished.
         # Isolate its context until https://github.com/django/asgiref/issues/621 is fixed.
-        return await asyncio.create_task(super().run_get_response(request))
+        # django-types omits this ASGIHandler method.
+        response = super().run_get_response(request)  # ty: ignore[missing-attribute]
+        return await asyncio.create_task(response)
 
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "rivalspy.settings")

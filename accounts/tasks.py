@@ -3,15 +3,14 @@ import logging
 
 from background_task import background
 from django.conf import settings
-from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
+from accounts.models import User
 from rivals.services.init_user_service import InitUserService
 
-User = get_user_model()
 logger = logging.getLogger(__name__)
 
 

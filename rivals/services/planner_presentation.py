@@ -1,6 +1,15 @@
 """Shared forecast presentation for the planner and deadline emails."""
 
 
+from typing import TypedDict
+
+
+class PitchRow(TypedDict):
+    label: str
+    position: int
+    players: list[dict]
+
+
 def planner_pitch_weeks(report, route=None, forecasts=None):
     weeks = []
     slots = {move["in"]: move["out"] for move in route["moves"]} if route else {}
@@ -15,7 +24,7 @@ def planner_pitch_weeks(report, route=None, forecasts=None):
                 "points": benchmark_points,
                 "gap": round(max(0, benchmark_points - points), 1),
             }
-        players = []
+        players: list[dict] = []
         for player in (forecasts if forecasts is not None else report["players"]):
             if deferred_week:
                 missing = slots if lineup["gameweek"] < deferred_week else slots.values()
@@ -38,7 +47,7 @@ def planner_pitch_weeks(report, route=None, forecasts=None):
                 }
             )
         starters = [p for p in players if p["id"] in lineup["xi"]]
-        rows = [
+        rows: list[PitchRow] = [
             {
                 "label": label,
                 "position": kind,

@@ -1,14 +1,14 @@
 import pytest
-from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
 from django.core import mail
+
+from accounts.models import User
 from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 
-User = get_user_model()
-
+from tests.mail import html_body
 
 @pytest.mark.django_db
 @override_settings(
@@ -58,10 +58,8 @@ def test_signup_sends_verification_email(monkeypatch):
     sent = mail.outbox[0]
     assert "Verify your email" in sent.subject
     assert "/accounts/verify-email/" in sent.body
-    assert len(sent.alternatives) == 1
-    assert sent.alternatives[0].mimetype == "text/html"
     link = next(line for line in sent.body.splitlines() if line.startswith("http"))
-    assert f'href="{link}"' in sent.alternatives[0].content
+    assert f'href="{link}"' in html_body(sent)
     assert "<style>" not in sent.body and "mso-table" not in sent.body
 
 

@@ -87,13 +87,16 @@ class AddPasskeyView(AddWebAuthnView):
         # Keep Django's bound form; allauth's override starts an unwanted
         # passwordless=False ceremony and discards the supplied form context.
         context = FormView.get_context_data(self, **kwargs)
-        context["js_data"] = {
-            "creation_options": auth.begin_registration(self.request.user, True)
-        }
+        user = self.request.user
+        assert user.is_authenticated  # Registration requires reauthentication.
+        options = auth.begin_registration(user, True)
         challenge = issue_challenge(
             self.request, PasskeyChallenge.Purpose.REGISTER, self.request.user
         )
-        context["js_data"]["challenge_id"] = str(challenge.pk)
+        context["js_data"] = {
+            "creation_options": options,
+            "challenge_id": str(challenge.pk),
+        }
         return context
 
     def get_success_url(self):

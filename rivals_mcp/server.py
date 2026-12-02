@@ -148,7 +148,7 @@ DEFINITIONS = {
         [],
     ),
 }
-SCHEMAS = {
+SCHEMAS: dict[str, dict] = {
     name: {
         "type": "object",
         "properties": props,
@@ -267,7 +267,12 @@ def authenticate(raw, ip):
             return None, 401
         if not token.allow_scopes(["rivals:read"]):
             return None, 403
-        if not token.user_id or not token.user.is_active or not token.user.is_verified:
+        if (
+            not token.user_id
+            or token.user is None
+            or not token.user.is_active
+            or not token.user.is_verified
+        ):
             return None, 401
         from accounts.onboarding import has_fpl_setup
 

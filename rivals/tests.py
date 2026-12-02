@@ -97,7 +97,9 @@ class DataEngineeringAuditTests(TestCase):
         self.assertEqual(data1, data2)
         self.assertEqual(api.fetch_current_gameweek(), 1)
         self.assertEqual(api.fetch_current_season(), "2025/26")
-        self.assertEqual(len(api.fetch_elements()), 1)
+        elements = api.fetch_elements()
+        assert elements is not None
+        self.assertEqual(len(elements), 1)
 
     def test_squad_history_unique_constraint(self):
         from django.db import IntegrityError, transaction
@@ -302,14 +304,14 @@ class ProjectionServiceTests(TestCase):
 
         # Single team summary lookup
         summary = service.get_team_mini_league_summary(self.team, league, current_gw=11)
-        self.assertIsNotNone(summary)
+        assert summary is not None
         self.assertEqual(summary["projected_rank"], 2)
         self.assertGreater(summary["gap_to_leader"], 0)
 
 
 class DashboardViewTests(TestCase):
     def setUp(self):
-        from django.contrib.auth import get_user_model
+        from accounts.models import User
         from rivals.models import (
             MiniLeague,
             MiniLeagueTeam,
@@ -318,7 +320,6 @@ class DashboardViewTests(TestCase):
             UserMiniLeague,
         )
 
-        User = get_user_model()
         self.user = User.objects.create_user(
             username="dashmgr@example.com",
             email="dashmgr@example.com",

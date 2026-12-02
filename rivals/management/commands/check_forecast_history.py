@@ -120,7 +120,7 @@ class Command(BaseCommand):
                 if options["capture"]:
                     captured = capture() or captured
                 self.stderr.write(f"Published {len(snapshots)} player histories")
-            if writing:
+            if state is not None:
                 SyncState.objects.filter(
                     pk=state.pk, generation=state.generation, status="running"
                 ).update(
@@ -132,7 +132,7 @@ class Command(BaseCommand):
                     lease_until=None,
                 )
         except Exception as error:
-            if writing:
+            if state is not None:
                 SyncState.objects.filter(
                     pk=state.pk, generation=state.generation
                 ).update(

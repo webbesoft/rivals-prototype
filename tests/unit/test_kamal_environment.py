@@ -74,6 +74,7 @@ def test_kamal_passes_production_settings_to_django(
                 source.pop(key, None)
             else:
                 source[key] = ""
+        assert source["SITE_URL"] is not None
         expected = dict.fromkeys(OPTIONAL, "")
         expected.update(
             AI_GENERATION_ENABLED="True",

@@ -84,7 +84,8 @@ def test_success_records_usage_before_validation_and_no_duplicate_attempt(
         call.total_tokens == 850 and call.cached_tokens == 100 and call.usage_complete
     )
     assert call.provider_response_id == "response_example-123"
-    assert call.duration_ms is not None and call.input_bytes > 0
+    assert call.duration_ms is not None
+    assert call.input_bytes is not None and call.input_bytes > 0
     events = AIUsageEvent.objects.filter(briefing_id=run.pk)
     assert events.filter(event="provider_started").count() == 1
     assert events.filter(event="provider_response").count() == 1

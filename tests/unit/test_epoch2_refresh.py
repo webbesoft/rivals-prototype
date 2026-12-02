@@ -162,7 +162,7 @@ def test_failure_preserves_last_good_snapshot_and_retries_with_backoff(stored_co
     assert state.status == "error" and state.failures == 1
     assert state.last_success_at == previous
     assert state.payload == {"saved": "data"}
-    assert state.next_attempt_at > timezone.now()
+    assert state.next_attempt_at is not None and state.next_attempt_at > timezone.now()
     assert not enqueue_refresh("players", force=True)
     SyncState.objects.filter(pk=state.pk).update(
         next_attempt_at=timezone.now() - timedelta(seconds=1)
@@ -388,7 +388,7 @@ def test_refresh_controls_require_post_and_team_authorization(manager, stored_co
     assert client.get(reverse("rivals:teams.sync", args=[rival.pk])).status_code == 405
     response = client.post(reverse("rivals:teams.sync", args=[outsider.pk]))
     assert response.status_code == 302
-    assert response.url == reverse("rivals:teams.show", args=[outsider.pk])
+    assert response["Location"] == reverse("rivals:teams.show", args=[outsider.pk])
     assert not SyncState.objects.filter(object_id=outsider.pk).exists()
     with patch(
         "requests.get", side_effect=AssertionError("Refresh controls must queue")
@@ -522,6 +522,7 @@ def test_league_pagination_reports_why_standings_are_incomplete(failure):
         side_effect=[first, None if failure == "unavailable" else second],
     ) as request:
         data = api.fetch_mini_league("88", max_pages=1 if failure == "limit" else 2)
+    assert data is not None
     assert data["is_complete"] == (failure == "complete")
     assert request.call_count == (1 if failure == "limit" else 2)
     if failure == "limit":

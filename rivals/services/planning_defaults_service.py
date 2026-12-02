@@ -92,14 +92,16 @@ class PlanningDefaults:
             event["id"]: parse_datetime(event.get("deadline_time", ""))
             for event in self.context.get("events", [])
         }
+        latest_deadline = deadlines.get(latest.gameweek) if latest else None
         if latest and (
             not anchor
             or (
-                deadlines.get(latest.gameweek)
-                and deadlines[latest.gameweek] > timestamp
+                latest_deadline is not None
+                and timestamp is not None
+                and latest_deadline > timestamp
             )
         ):
-            balance, timestamp = latest.bank, deadlines.get(latest.gameweek)
+            balance, timestamp = latest.bank, latest_deadline
         elif anchor:
             balance = int(anchor.bank * 10)
         elif self.entry_history.get("bank") is not None:

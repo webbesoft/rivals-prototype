@@ -58,7 +58,11 @@ class LeagueImportService:
                 run.stamp != self.stamp
                 or timezone.now() - run.created_at > self.MAX_AGE
                 or run.league_info.get("_rivals_pagination", {}).get("restart", False)
-                or (final_event and run.created_at < final_event.finalised_at)
+                or (
+                    final_event
+                    and final_event.finalised_at
+                    and run.created_at < final_event.finalised_at
+                )
             ):
                 run.delete()
                 run = None

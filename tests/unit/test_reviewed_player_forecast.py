@@ -116,9 +116,9 @@ def test_planner_landing_and_transfer_form_share_the_reviewed_points(manager, ap
     landing = LandingDataService()
     landing.fpl_api = api
     week = engine.context["decision_gameweek"]
-    assert landing.get_best_xi()["expected_points"] == pytest.approx(
-        engine.best_xi(week)["points"]
-    )
+    best_xi = landing.get_best_xi()
+    assert best_xi is not None
+    assert best_xi["expected_points"] == pytest.approx(engine.best_xi(week)["points"])
     analysis = TeamAnalysisService(api=api)
     assert analysis.refresh_data()
     transfers = DecisionInputForm(engine=engine).transfer_players

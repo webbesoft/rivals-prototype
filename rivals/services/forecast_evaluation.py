@@ -335,14 +335,12 @@ def evaluate_models(
                 }
 
     for model_name in (
-        name
-        for name in (
-            "decision-v11",
-            "decision-v12-calibrated",
-            "decision-v12-fixture-only",
-        )
-        if frame and name in predictions
+        "decision-v11",
+        "decision-v12-calibrated",
+        "decision-v12-fixture-only",
     ):
+        if not frame or model_name not in predictions:
+            continue
         details = frame.get("challenger_details_by_model", {}).get(model_name)
         if details is None and model_name == "decision-v11":
             details = frame.get("challenger_details")

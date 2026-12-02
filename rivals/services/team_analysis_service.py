@@ -136,7 +136,7 @@ class TeamAnalysisService:
 
     # ---------- Core analytics ----------
     def calculate_fixture_difficulty(
-        self, team_id: int, next_fixtures: int = 5
+        self, team_id: int | None, next_fixtures: int = 5
     ) -> float:
         """Weighted average fixture difficulty for next N fixtures (home advantage applied)."""
         memo_key = (team_id, next_fixtures)
@@ -151,7 +151,7 @@ class TeamAnalysisService:
         ]
         team_fixtures = []
         for fx in fixtures:
-            event = fx.get("event")
+            event = fx["event"]
             if fx.get("team_h") == team_id:
                 team_fixtures.append(
                     {
@@ -223,7 +223,7 @@ class TeamAnalysisService:
             and p.get("id") not in excluded
             and (p.get("minutes", 0) > 0)
         ]
-        candidates = []
+        candidates: List[Dict[str, Any]] = []
         for p in players:
             team_id = p.get("team")
             fixture_difficulty = self.calculate_fixture_difficulty(
@@ -241,7 +241,7 @@ class TeamAnalysisService:
                     "id": p["id"],
                     "name": f"{p.get('first_name','')} {p.get('second_name','')}".strip(),
                     "team": self.teams.get(team_id, {}).get("short_name"),
-                    "position": self.get_position_name(p.get("element_type")),
+                    "position": self.get_position_name(position_id),
                     "total_points": p.get("total_points", 0),
                     "form": self._safe_float(p.get("form", 0)),
                     "points_per_game": self._safe_float(p.get("points_per_game", 0)),
@@ -270,7 +270,7 @@ class TeamAnalysisService:
             raise RuntimeError("Bootstrap data required")
         current_player_ids = [pick["element"] for pick in current_squad]
 
-        recommendations = []
+        recommendations: List[Dict[str, Any]] = []
         position_groups = defaultdict(list)
         for pick in current_squad:
             player_id = pick["element"]
@@ -336,7 +336,7 @@ class TeamAnalysisService:
     def get_captain_suggestions(
         self, current_squad: List[Dict[str, Any]], limit: int = 5
     ) -> List[Dict[str, Any]]:
-        candidates = []
+        candidates: List[Dict[str, Any]] = []
         for pick in current_squad:
             player_id = pick.get("element")
             player = next((p for p in self.elements if p["id"] == player_id), None)
@@ -538,7 +538,7 @@ class TeamAnalysisService:
         my_summary: Dict[str, Any],
         rival_summary: Dict[str, Any],
         position_comparisons: List[Dict[str, Any]],
-    ) -> Tuple[Dict[str, str], List[str]]:
+    ) -> Tuple[Dict[str, str | None], List[str]]:
         advantages = {
             "overall_rank": (
                 "mine"
@@ -748,7 +748,7 @@ class TeamAnalysisService:
                 ).order_by("position")
             )
             if len(squad_rows) == 15:
-                team_picks = {
+                team_picks: dict | None = {
                     "picks": [
                         {
                             "element": row.player_fpl_id,
@@ -895,7 +895,7 @@ class TeamAnalysisService:
         upcoming_fixtures = [
             f
             for f in self.fixtures
-            if f.get("event") and f.get("event") >= next_gw and not f.get("finished")
+            if f.get("event") and f["event"] >= next_gw and not f.get("finished")
         ]
 
         for f in upcoming_fixtures:
@@ -960,7 +960,7 @@ class TeamAnalysisService:
         ]
         team_fixtures = []
         for fx in fixtures:
-            event = fx.get("event")
+            event = fx["event"]
             if fx.get("team_h") == team_id:
                 team_fixtures.append(
                     {

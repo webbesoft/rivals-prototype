@@ -36,6 +36,10 @@ dev = [
     "ty>=1.0.0",
 ]
 
+# Installed agent skills are external development tools.
+[tool.ty.src]
+exclude = [".agents/skills"]
+
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "rivalspy.settings"
 python_files = ["tests.py", "test_*.py", "*_tests.py"]

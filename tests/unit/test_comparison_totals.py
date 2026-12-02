@@ -107,6 +107,7 @@ def test_captain_projection_uses_published_captain_only():
         [captain, {"element": 2, "is_captain": False}]
     )
     service.get_captain_suggestions.assert_called_once_with([captain], limit=1)
+    assert result is not None
     assert result["expected_points"] == 9
 
 
@@ -127,7 +128,7 @@ def test_momentum_missing_history_is_distinct_from_zero_points():
     history = MagicMock()
     rows = history.filter.return_value.order_by.return_value.__getitem__.return_value
     rows.values_list.return_value = []
-    team = SimpleNamespace(gameweek_data=history, current_season="2026/27")
+    team = Mock(gameweek_data=history, current_season="2026/27")
     assert service.calculate_momentum(team)["average"] is None
     rows.values_list.return_value = [0, 0]
     assert service.calculate_momentum(team)["average"] == 0.0

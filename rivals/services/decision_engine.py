@@ -5,6 +5,7 @@ import itertools
 import json
 import math
 from collections import Counter, defaultdict
+from typing import TypedDict
 
 from django.core.cache import cache
 from django.utils import timezone
@@ -28,6 +29,19 @@ SQUAD_SHAPE = {1: 2, 2: 5, 3: 5, 4: 3}
 FORMATIONS = [
     (d, m, 10 - d - m) for d in range(3, 6) for m in range(2, 6) if 1 <= 10 - d - m <= 3
 ]
+
+
+class SquadEvaluation(TypedDict):
+    points: float
+    lineups: list[dict]
+    weekly_points: dict[int, float]
+
+
+class Differential(TypedDict):
+    side: str
+    name: str
+    points: float
+    id: int
 
 
 class DecisionUnavailable(ValueError):
@@ -90,12 +104,13 @@ class DecisionEngine:
         self.__dict__.pop("default_values", None)
         if not self.team:
             raise DecisionUnavailable("Add your FPL team to start planning.")
-        self.bootstrap = self.api.fetch_bootstrap_static()
+        bootstrap = self.api.fetch_bootstrap_static()
         self.fixtures = self.api.fetch_fixtures_data()
-        if not self.bootstrap or self.fixtures is None:
+        if not bootstrap or self.fixtures is None:
             raise DecisionUnavailable(
                 "We couldn't load the latest player and fixture details. Please try again."
             )
+        self.bootstrap = bootstrap
         self.context = GameweekContextService.derive(self.bootstrap.get("events", []))
         if (
             not self.context["season"]
@@ -292,11 +307,16 @@ class DecisionEngine:
                 self.weeks,
             ]
         )
-        self.projections = cache.get_or_set(
+        projections = cache.get_or_set(
             f"planner_projections_{projection_key}",
             lambda: self.forecast.project(self.weeks),
             900,
         )
+        if projections is None:
+            raise DecisionUnavailable(
+                "Player projections are unavailable. Please try again."
+            )
+        self.projections: dict[int, dict[int, float]] = projections
         self.risk = {pid: self.forecast.risk(pid) for pid in self.players}
         for pid, player in self.players.items():
             self.player_fixtures[pid] = [
@@ -358,7 +378,7 @@ class DecisionEngine:
         cache.set(cache_key, benchmark or False, 900)
         return benchmark
 
-    def evaluate(self, ids, *, lineup=None):
+    def evaluate(self, ids, *, lineup=None) -> SquadEvaluation:
         # Never apply the manager's XI to a rival, even if they share all 15 players.
         if lineup is None:
             lineup = self.planned_lineup if set(ids) == set(self.ids) else {}
@@ -392,6 +412,7 @@ class DecisionEngine:
                 )
                 if best is None or points > best[0]:
                     best = (points, xi, captain)
+            assert best is not None  # FORMATIONS includes every legal formation.
             points, xi, captain = best
             vice = max(
                 (pid for pid in xi if pid != captain),
@@ -416,7 +437,11 @@ class DecisionEngine:
                     ),
                 }
             )
-        result = {"points": total, "lineups": lineups, "weekly_points": weekly_points}
+        result: SquadEvaluation = {
+            "points": total,
+            "lineups": lineups,
+            "weekly_points": weekly_points,
+        }
         self._evaluations[key] = result
         return result
 
@@ -457,9 +482,9 @@ class DecisionEngine:
         lineup = (
             replace_lineup(self.planned_lineup, moves) if self.planned_lineup else {}
         )
-        projection = self.evaluate(ids, lineup=lineup)
+        projection: SquadEvaluation = self.evaluate(ids, lineup=lineup)
         free = data["free_transfers"]
-        if delay:
+        if delay and transfer_week is not None:
             weekly = {
                 w: (baseline if w < transfer_week else projection)["weekly_points"][w]
                 for w in self.weeks
@@ -847,7 +872,7 @@ class DecisionEngine:
             }
         projection = self.evaluate(rival_ids, lineup={})
         shared = set(self.ids) & set(rival_ids)
-        differentials = []
+        differentials: list[Differential] = []
         for side, ids in (
             ("You", set(self.ids) - shared),
             ("Rival", set(rival_ids) - shared),

@@ -66,10 +66,10 @@ def report_context(report, user):
 
 def outlook_context(engine, report, manual=None):
     saved = engine.saved.active_decision if engine.saved else None
-    if not manual and not saved:
-        return {}
     option = manual
     if not option:
+        if not saved:
+            return {}
         chosen = saved.snapshot.get("chosen", {})
         moves = [(move["out"], move["in"]) for move in chosen.get("moves", [])]
         option = engine.candidate(
@@ -325,7 +325,7 @@ def workspace(request):
             )
         )
         report = None
-        if request.method == "POST" and form.is_valid():
+        if request.method == "POST" and form is not None and form.is_valid():
             data = form.cleaned_data
             original = engine.inputs()
             inputs = {
@@ -607,10 +607,12 @@ def journal_review_weeks(record):
                 "gain": scores["plan"] - scores["hold"] if scores else None,
             }
         )
-    scale = max((abs(w["gain"]) for w in weeks if w["reviewed"]), default=0) or 1
+    scale = (
+        max((abs(w["gain"]) for w in weeks if w["gain"] is not None), default=0) or 1
+    )
     for week in weeks:
         week["bar_width"] = (
-            round(abs(week["gain"]) / scale * 50, 2) if week["reviewed"] else 0
+            round(abs(week["gain"]) / scale * 50, 2) if week["gain"] is not None else 0
         )
     return weeks
 

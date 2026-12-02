@@ -9,6 +9,7 @@ from io import BytesIO, TextIOWrapper
 from itertools import groupby
 from pathlib import Path
 from statistics import mean
+from typing import TypedDict
 
 from ..component_forecast import poisson_floor
 from ..forecast_parameters import COMPONENT_CONFIG
@@ -196,19 +197,18 @@ def score(rows, params, method):
 
 
 def fit(rows):
+    slopes: dict[str, float] = {"venue": 0}
     p = {
         "base": [mean(y for v, _, y in rows if v == idx) for idx in (0, 1)],
-        "slope": {"venue": 0},
+        "slope": slopes,
     }
     for method, grid in (
         ("fdr", (0.05, 0.1, 0.15, 0.2, 0.3)),
         ("xg", (0, 0.25, 0.5, 0.75, 1)),
     ):
-        p["slope"][method] = min(
+        slopes[method] = min(
             grid,
-            key=lambda s: score(
-                rows, {**p, "slope": {**p["slope"], method: s}}, method
-            ),
+            key=lambda s: score(rows, {**p, "slope": {**slopes, method: s}}, method),
         )
     return p
 
@@ -234,7 +234,7 @@ def fit_team_goals(train, selection, diagnostics):
     scores = {m: score(b, first, m) for m in STAGES}
     final = fit(a + b)
     final.update(
-        selected=min(scores, key=scores.get),
+        selected=min(scores, key=scores.__getitem__),
         selection_deviance=scores,
         own_share=sum(m["own"] for m in earlier + validation)
         / sum(sum(m["goals"]) for m in earlier + validation),
@@ -289,9 +289,23 @@ def clean_sheet(row, history, opponent_mean):
     )
 
 
-def allocate(frame, fixture, rows, players, means):
+class PlayerLeg(TypedDict):
+    points: float
+    start: float
+    play: float
+    sixty: float
+    minutes: float
+    goals: float
+    assists: float
+    clean_sheet: float
+    bonus: float
+    dc: float
+    components: dict[str, float]
 
-    result = {
+
+def allocate(frame, fixture, rows: dict[str, PlayerLeg], players, means):
+
+    result: dict[str, PlayerLeg] = {
         pid: {**r, "components": dict(r["components"])} for pid, r in rows.items()
     }
     reserve = []

@@ -1,6 +1,8 @@
+from typing import cast
+
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import get_user_model, login, logout
+from django.contrib.auth import login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.tokens import default_token_generator
 from django.http import HttpResponse, JsonResponse
@@ -16,6 +18,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
+from accounts.models import User
 from core.rate_limits import rate_limit
 
 from .forms import (
@@ -30,7 +33,6 @@ from .lifecycle import delete_account
 from .onboarding import has_fpl_setup
 from .tasks import send_verification_email_task
 
-User = get_user_model()
 
 
 @rate_limit("signup")
@@ -71,7 +73,7 @@ def login_view(request):
     if request.method == "POST":
         form = LoginForm(request, data=request.POST)
         if form.is_valid():
-            user = form.get_user()
+            user = cast(User, form.get_user())
             if not user.is_verified:
                 # Store email in session and redirect to verification page
                 request.session["pending_verification_email"] = user.email
@@ -363,6 +365,8 @@ def update_fpl_id_view(request):
 
         fpl_data = form.fpl_data
         try:
+            if fpl_data is None:
+                raise ValueError("The FPL profile is unavailable.")
             # The snapshot is already fetched. No HTTP runs inside this transaction.
             with transaction.atomic():
                 user = User.objects.select_for_update().get(pk=request.user.pk)

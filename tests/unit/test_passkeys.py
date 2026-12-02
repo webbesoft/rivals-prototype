@@ -17,7 +17,6 @@ from allauth.mfa.webauthn.internal.auth import STATE_SESSION_KEY
 from allauth.mfa.webauthn.internal import auth
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
-from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.db import connections
@@ -35,12 +34,11 @@ from fido2.webauthn import (
 
 from accounts.passwordless import issue_link
 from accounts.passkey_views import PasskeyLoginView
-from accounts.models import PasskeyChallenge
+from accounts.models import PasskeyChallenge, User
 from rivals.models import Team
 from tests.unit.test_passwordless import google_callback
 
 pytestmark = pytest.mark.django_db
-User = get_user_model()
 ORIGIN = "https://testserver"
 FLAGS = AuthenticatorData.FLAG
 
@@ -80,7 +78,9 @@ def sign_in(client, user, next_url=None):
 
 
 def confirm_email(client):
-    path = urlsplit(re.search(r"https://testserver/\S+", mail.outbox[-1].body)[0]).path
+    link = re.search(r"https://testserver/\S+", mail.outbox[-1].body)
+    assert link is not None
+    path = urlsplit(link[0]).path
     page = client.get(path, follow=True, secure=True)
     return client.post(
         reverse("accounts:magic_confirm"),
@@ -249,7 +249,7 @@ def test_concurrent_assertions_allow_only_one_sign_in(client, user, tmp_path):
     # Match production's file-backed SQLite and busy timeout, rather than
     # shared-memory SQLite's immediate SQLITE_LOCKED behavior.
     original_db = connections["default"]
-    database = original_db.copy(alias="default")
+    database = original_db.copy()
     database.settings_dict = {
         **database.settings_dict,
         "NAME": str(tmp_path / "passkeys.sqlite3"),
@@ -279,7 +279,7 @@ def _concurrent_assertions(client, user, database):
         return form
 
     def submit():
-        local = database.copy(alias="default")
+        local = database.copy()
         connections["default"] = local
         browser = Client()
         browser.cookies.update(client.cookies)
@@ -490,7 +490,7 @@ def test_passkey_registration_login_redirect_and_removal(client, user):
         },
         secure=True,
     )
-    assert response.url == reverse("accounts:profile")
+    assert response["Location"] == reverse("accounts:profile")
     assert client.session["_auth_user_id"] == str(user.pk)
     key.refresh_from_db()
     assert key.last_used_at is not None

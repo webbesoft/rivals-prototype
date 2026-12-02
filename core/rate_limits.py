@@ -54,7 +54,7 @@ def reserve_request(request, action, *, identity=""):
             key = salted_hmac(
                 "request-limit",
                 f"{action}:{subject}:{seconds}:{value}",
-                algorithm="sha256",
+                algorithm="sha256",  # ty: ignore[unknown-argument]  # django-types omits the algorithm keyword.
             ).hexdigest()
             counter, _ = RequestLimit.objects.get_or_create(
                 key=key, defaults={"expires_at": now + timedelta(seconds=seconds)}

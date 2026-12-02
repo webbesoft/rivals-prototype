@@ -63,7 +63,8 @@ def capture(context, guard=None):
             "observed_at": o.observed_at.isoformat(),
             **o.data,
         }
-    source = dict(origin.inputs, captured_at=now.isoformat())
+    source = origin.inputs.copy()
+    source["captured_at"] = now.isoformat()
     prior = (
         GameweekForecast.objects.filter(
             version__in=(EXPERIMENT_VERSION, "forecast-experiment-v4"),
