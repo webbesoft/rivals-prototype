@@ -60,3 +60,27 @@ def test_disconnect_during_sync_middleware_handoff_finishes_request(monkeypatch)
         receiver.assert_called_once()
     finally:
         request_finished.disconnect(receiver)
+
+
+def test_site_and_mcp_share_the_asgi_entrypoint(settings, monkeypatch):
+    from starlette.testclient import TestClient
+    from rivals_mcp.server import create_app
+
+    settings.ALLOWED_HOSTS = ["testserver"]
+    settings.MCP_ENABLED = True
+    monkeypatch.setattr("rivalspy.asgi.mcp_application", create_app())
+    with TestClient(application) as http:
+        response = http.post("/mcp", json={})
+        assert response.status_code == 401
+        assert "oauth-protected-resource" in response.headers["WWW-Authenticate"]
+        assert http.get("/health").text == "OK"
+        assert "Sitemap: http://testserver/sitemap.xml" in http.get("/robots.txt").text
+        from xml.etree import ElementTree
+
+        sitemap = ElementTree.fromstring(http.get("/sitemap.xml").content)
+        urls = [node.text for node in sitemap.findall(".//{*}loc")]
+        assert urls == [
+            "http://testserver/",
+            "http://testserver/accounts/login/",
+            "http://testserver/accounts/signup/",
+        ]

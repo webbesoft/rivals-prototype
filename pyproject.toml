@@ -40,9 +40,11 @@ dev = [
 [tool.ty.src]
 exclude = [".agents/skills"]
 
-[tool.pytest.ini_options]
-DJANGO_SETTINGS_MODULE = "rivalspy.settings"
-python_files = ["tests.py", "test_*.py", "*_tests.py"]
-python_classes = "Test*"
-python_functions = "test_*"
-addopts = ["--cov=apps", "--cov-report=html", "--cov-report=term-missing", "--reuse-db"]
+[tool.coverage.run]
+source = ["accounts", "api", "core", "rivals", "rivals_mcp", "rivalspy"]
+branch = true
+omit = ["*/migrations/*", "*/tests.py"]
+
+[tool.coverage.report]
+include_namespace_packages = true
+precision = 2

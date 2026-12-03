@@ -19,6 +19,17 @@ RivalSpy tracks your Fantasy Premier League mini-leagues. See who’s catching y
 
 Django and SQLite, with [Django Cotton](https://django-cotton.com/) templates and Tailwind CSS compiled using the standalone binary.
 
+## Test coverage
+
+Run `make coverage` with uv and Node.js 26. Use `make coverage-python` or
+`make coverage-js` for one suite. Python measures statements and branches in the
+six Django application packages, excluding tests and migrations. Its terminal
+total combines statements and branches. Node reports lines, branches, and
+functions for every file in `assets/js` and the service worker. The coverage
+targets require a Python total of 93%, plus 100% line and function coverage and
+99% branch coverage in JavaScript. After a Python coverage run,
+`uv run coverage html` writes the per-line report to `htmlcov/index.html`.
+
 ## Deployment
 
 See [deployment safeguards](docs/deployment.md) for production environment requirements and the release gate. The default Docker web command validates configuration and completes migrations before accepting traffic. Start from `.env.production.example` when preparing deployment settings.

@@ -1,17 +1,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { runInNewContext } = require('node:vm');
+const { runBrowserScript } = require('./browser-script.cjs');
 
-function worker(fetch = async () => ({ status: 200 })) {
+function worker(fetch = async () => ({ status: 200 }), offline = { body: 'offline' }) {
   const listeners = {}, stored = [], deleted = [];
-  const offline = { body: 'offline' };
   const cache = {
     add: async request => stored.push(request),
     match: async url => url === '/offline/' ? offline : undefined,
   };
-  runInNewContext(readFileSync('templates/pwa/service-worker.js', 'utf8')
-    .replace('{{ offline_url|escapejs }}', '/offline/'), {
+  runBrowserScript('templates/pwa/service-worker.js', {
     self: {
       location: new URL('https://rivals.test/service-worker.js'),
       clients: { claim: async () => {} },
@@ -26,7 +23,7 @@ function worker(fetch = async () => ({ status: 200 })) {
     Request: class extends Request {
       constructor(url, options) { super(new URL(url, 'https://rivals.test'), options); }
     },
-  });
+  }, source => source.replace('"{{ offline_url|escapejs }}"', token => '"/offline/"'.padEnd(token.length)));
   function navigate(overrides = {}) {
     let response;
     listeners.fetch({
@@ -79,7 +76,7 @@ test('activation only removes older RivalSpy PWA caches', async () => {
 
 test('secure pages register the root worker after load', async () => {
   let onLoad, registration;
-  runInNewContext(readFileSync('assets/js/pwa.js', 'utf8'), {
+  runBrowserScript('assets/js/pwa.js', {
     navigator: { serviceWorker: { register: async (...args) => { registration = args; } } },
     window: { isSecureContext: true, addEventListener: (name, fn) => { onLoad = fn; } },
     console,
@@ -93,9 +90,29 @@ test('secure pages register the root worker after load', async () => {
 
 test('unsupported browsers and insecure pages do not attempt registration', () => {
   for (const navigator of [{}, { serviceWorker: {} }]) {
-    runInNewContext(readFileSync('assets/js/pwa.js', 'utf8'), {
+    runBrowserScript('assets/js/pwa.js', {
       navigator,
       window: { isSecureContext: false, addEventListener: () => assert.fail('registered') },
     });
   }
+});
+
+test('a missing offline page preserves the network failure', async () => {
+  const error = new TypeError('no connection');
+  const app = worker(async () => { throw error; }, null);
+  await assert.rejects(app.navigate(), error);
+});
+
+test('worker registration failure emits a diagnostic after load', async () => {
+  const error = new Error('unavailable');
+  let load, warning;
+  runBrowserScript('assets/js/pwa.js', {
+    navigator: { serviceWorker: { register: async () => { throw error; } } },
+    window: { isSecureContext: true, addEventListener: (_, handler) => { load = handler; } },
+    console: { warn: (...args) => { warning = args; } },
+  });
+  load();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(warning[0], /could not be registered/);
+  assert.equal(warning[1], error);
 });

@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { runInNewContext } = require('node:vm');
+const { runBrowserScript } = require('./browser-script.cjs');
 
 function setup({ data = {}, native = true, failExport = false, shareError } = {}) {
   const labels = [], revoked = [], shares = [];
@@ -34,7 +33,7 @@ function setup({ data = {}, native = true, failExport = false, shareError } = {}
     getContext: () => context,
     toBlob: callback => callback(failExport ? null : { type: 'image/png' }),
   };
-  runInNewContext(readFileSync('assets/js/comparison-share.js', 'utf8'), {
+  runBrowserScript('assets/js/comparison-share.js', {
     document: {
       querySelector: selector => selector === '[data-comparison-share]' ? trigger : dialog,
       createElement: () => canvas,
@@ -111,4 +110,61 @@ test('closing releases the generated image and reopening creates a new one', asy
   assert.equal(s.save.href, undefined);
   await s.trigger.handlers.click();
   assert.equal(s.preview.src, 'blob:comparison');
+});
+
+test('long team names fit the graphic and tied totals are labelled', async () => {
+  const page = setup({ data: { mine: 'X'.repeat(140), myPoints: '690' } });
+  await page.trigger.handlers.click();
+  assert.ok(page.labels.includes('X'.repeat(34) + '…'));
+  assert.ok(page.labels.includes('Level on points'));
+});
+
+test('closing while the image is exporting discards the late result', async () => {
+  const page = setup();
+  let finish;
+  page.canvas.toBlob = callback => { finish = callback; };
+  const exportDone = page.trigger.handlers.click();
+  page.dialog.open = false;
+  page.dialog.handlers.close();
+  finish({ type: 'image/png' });
+  await exportDone;
+  assert.equal(page.preview.src, undefined);
+  assert.equal(page.save.hidden, true);
+  await page.share.handlers.click();
+  assert.deepEqual(page.shares, []);
+});
+
+test('missing labels and scores keep a downloadable image with safe defaults', async () => {
+  const page = setup({ data: { mine: '⚽', myPoints: 'N/A', rivalPoints: '', gameweek: '' } });
+  await page.trigger.handlers.click();
+  assert.ok(page.labels.includes('PUBLISHED SQUADS'));
+  assert.ok(page.labels.includes('Next gameweek forecast'));
+  assert.ok(page.labels.includes('Totals not available'));
+  assert.equal(page.labels.filter(label => label === '—').length, 2);
+  assert.equal(page.save.download, 'rivalspy-team-vs-Rival-XI.png');
+});
+
+test('lack of canvas support leaves sharing disabled and offers a retry', async () => {
+  const page = setup();
+  page.canvas.getContext = () => null;
+  await page.trigger.handlers.click();
+  assert.equal(page.save.hidden, true);
+  assert.match(page.status.textContent, /try again/);
+});
+
+test('browsers without modal dialogs keep the share control hidden', () => {
+  const trigger = { hidden: true };
+  runBrowserScript('assets/js/comparison-share.js', { document: {
+    querySelector: selector => selector === '[data-comparison-share]' ? trigger : {},
+  } });
+  assert.equal(trigger.hidden, true);
+});
+
+test('reopening before the close event is delivered releases the previous image', async () => {
+  const page = setup();
+  await page.trigger.handlers.click();
+  page.dialog.open = false;
+  await page.trigger.handlers.click();
+  assert.deepEqual(page.revoked, ['blob:comparison']);
+  assert.equal(page.save.hidden, false);
 });

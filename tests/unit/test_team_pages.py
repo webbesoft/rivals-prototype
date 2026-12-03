@@ -121,3 +121,65 @@ def test_rival_sync_requires_tracking_and_denial_stays_in_the_site(client, team_
         reverse("rivals:teams.sync", args=[own_team.pk])
         in client.get(reverse("rivals:teams.show", args=[own_team.pk])).content.decode()
     )
+
+
+@pytest.mark.parametrize("quick", [True, False])
+def test_comparison_of_own_team_explains_how_to_select_a_rival(
+    client, team_pages, quick
+):
+    team, _ = team_pages
+    name = "rivals:teams.compare.quick" if quick else "rivals:teams.compare"
+    response = client.get(reverse(name, args=[team.pk]))
+    if quick:
+        assert response.status_code == 200
+        assert b"Cannot compare your team with itself" in response.content
+    else:
+        assert response.url == reverse("rivals:teams.show", args=[team.pk])
+
+
+def test_full_comparison_can_render_a_stored_week_when_live_data_is_missing(
+    client, team_pages
+):
+    own, _ = team_pages
+    rival = Team.objects.create(fpl_team_id="23", team_name="Rival")
+    url = reverse("rivals:teams.compare", args=[rival.pk])
+    with patch(
+        "rivals.views.team_views.TeamAnalysisService.compare_teams",
+        return_value={"error": "Data unavailable"},
+    ), patch("rivals.services.weekly_briefing.briefing") as briefing:
+        briefing.return_value = None
+        assert client.get(url).url == reverse("rivals:teams.show", args=[rival.pk])
+        briefing.return_value = {"gameweek": 8}
+        response = client.get(url, {"week": "8"})
+        assert response.status_code == 200
+        assert response.context["brief"]["gameweek"] == 8
+        assert response.context["my_team"] == own
+        assert response.context["rival_team"] == rival
+
+
+def test_recent_transfer_news_is_limited_to_relevant_players_and_last_week(
+    client, team_pages
+):
+    from datetime import timedelta
+    from django.utils import timezone
+    from rivals.models import Player, Transfer
+
+    own, _ = team_pages
+
+    def player(pid, days):
+        return Player.objects.create(
+            fpl_id=pid,
+            web_name=f"P{pid}",
+            element_type=3,
+            news="Injury update",
+            news_added=timezone.now() - timedelta(days=days),
+        )
+
+    bought, sold, expired, unrelated = [
+        player(pid, days) for pid, days in enumerate((1, 0, 8, 0), 1)
+    ]
+    Transfer.objects.create(team=own, gameweek=4, player_in=bought, player_out=sold)
+    Transfer.objects.create(team=own, gameweek=3, player_in=expired)
+    result = client.get(reverse("rivals:teams.transfers", args=[own.pk]))
+    assert result.status_code == 200
+    assert result.context["recent_news"] == [sold, bought]

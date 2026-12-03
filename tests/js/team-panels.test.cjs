@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { runInNewContext } = require('node:vm');
+const { runBrowserScript } = require('./browser-script.cjs');
 
 function setup() {
   const listeners = {};
@@ -13,7 +12,7 @@ function setup() {
     querySelector() { return status; },
   };
   const elt = { closest: () => panel };
-  runInNewContext(readFileSync('assets/js/team-panels.js', 'utf8'), {
+  runBrowserScript('assets/js/team-panels.js', {
     document: { addEventListener: (name, handler) => { listeners[name] = handler; } },
   });
   const fire = (name, detail) => listeners[`htmx:${name}`]({ detail, target: elt });
@@ -81,3 +80,31 @@ for (const name of ['onLoadError', 'swapError']) {
     assert.equal(status.textContent, 'Please try again.');
   });
 }
+
+test('panels without a status element still release their busy state', () => {
+  const { panel, elt, fire } = setup();
+  panel.querySelector = () => null;
+  const xhr = {};
+  fire('beforeRequest', { elt, xhr });
+  assert.equal(panel.attributes['aria-busy'], 'true');
+  fire('onLoadError', { elt, xhr });
+  assert.equal(panel.attributes['aria-busy'], 'false');
+});
+
+test('events unrelated to a panel leave its loading state untouched', () => {
+  const { panel, fire } = setup();
+  const elt = { closest: () => null };
+  for (const name of ['beforeRequest', 'afterRequest', 'timeout', 'swapError']) {
+    fire(name, { elt, xhr: {} });
+  }
+  assert.deepEqual(panel.attributes, {});
+});
+
+test('a request uses the bubbling event target when HTMX omits a target from its detail', () => {
+  const { panel, status, fire } = setup();
+  const xhr = {};
+  fire('beforeRequest', { xhr });
+  assert.equal(panel.attributes['aria-busy'], 'true');
+  fire('afterRequest', { xhr, successful: true });
+  assert.equal(status.hidden, true);
+});

@@ -1,13 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { runInNewContext } = require('node:vm');
-
-const script = readFileSync('assets/js/email-sign-in.js', 'utf8');
+const { runBrowserScript } = require('./browser-script.cjs');
 
 test('returning sign-in submits the CSRF form without another click', () => {
   let submissions = 0;
-  runInNewContext(script, {
+  runBrowserScript('assets/js/email-sign-in.js', {
     document: {
       querySelector(selector) {
         assert.equal(selector, 'form[data-auto-sign-in]');
@@ -19,5 +16,5 @@ test('returning sign-in submits the CSRF form without another click', () => {
 });
 
 test('pages without automatic sign-in do not submit', () => {
-  runInNewContext(script, { document: { querySelector: () => null } });
+  runBrowserScript('assets/js/email-sign-in.js', { document: { querySelector: () => null } });
 });

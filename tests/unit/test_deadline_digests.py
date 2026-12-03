@@ -421,6 +421,7 @@ def test_ambiguous_smtp_failure_never_retries(subscriber, report, api):
     assert send.call_count == 1
     record.refresh_from_db()
     assert record.delivery_state == "ambiguous" and "DATA" not in record.notice
+    assert record.status_label == "Delivery unconfirmed" and not record.is_processing
 
 
 def test_safe_connection_failure_retries_before_submission(subscriber, report, api):
@@ -445,6 +446,7 @@ def test_safe_connection_failure_retries_before_submission(subscriber, report, a
     send.assert_not_called()
     record.refresh_from_db()
     assert record.delivery_state == "pending" and record.delivery_attempts == 1
+    assert record.status_label == "Ready to send" and record.is_processing
     assert record.next_attempt_at > NOW
 
 
@@ -796,3 +798,88 @@ def test_old_generation_cannot_skip_new_rescheduled_job(subscriber, report):
         generate_digest.now(str(record.pk), 1)
     record.refresh_from_db()
     assert record.generation_state == "queued" and record.generation == 2
+
+
+@pytest.mark.parametrize("kind", ["scheduled", "preview"])
+def test_deadline_change_during_generation_reschedules_without_sending(
+    subscriber, report, kind
+):
+    record = record_for(subscriber, kind=kind, generation_state="queued", generation=1)
+    new_deadline = record.deadline + timedelta(hours=2)
+    with patch(
+        "rivals.services.deadline_digest_service.fresh_report",
+        return_value={
+            **report,
+            "deadline": new_deadline.isoformat(),
+        },
+    ):
+        generate_digest.now(str(record.pk), 1)
+    record.refresh_from_db()
+    assert record.deadline == new_deadline
+    assert record.scheduled_for == (
+        new_deadline - timedelta(hours=4) if kind == "scheduled" else NOW
+    )
+    assert record.generation_state == "pending" and not record.attempts
+    assert record.lease_until is None and not record.report
+    assert not mail.outbox
+
+
+@pytest.mark.parametrize(
+    "condition,notice",
+    [
+        ("unverified", "linked team changed"),
+        ("paused", "paused or disabled"),
+        ("expired-preview", "preview or test expired"),
+        ("retry-later", None),
+    ],
+)
+def test_dispatch_rechecks_eligibility_and_retry_time(subscriber, condition, notice):
+    kind = "preview" if condition == "expired-preview" else "scheduled"
+    record = record_for(subscriber, kind=kind)
+    if condition == "unverified":
+        subscriber.is_verified = False
+        subscriber.save(update_fields=["is_verified"])
+    elif condition == "paused":
+        DigestSubscription.objects.filter(user=subscriber).update(paused=True)
+    elif condition == "expired-preview":
+        DeadlineDigest.objects.filter(pk=record.pk).update(
+            created_at=NOW - timedelta(days=1)
+        )
+    else:
+        DeadlineDigest.objects.filter(pk=record.pk).update(
+            next_attempt_at=NOW + timedelta(minutes=1)
+        )
+    dispatch_digests()
+    record.refresh_from_db()
+    if notice:
+        assert record.delivery_state == "skipped" and notice in record.notice
+        assert record.status_label == "Skipped"
+    else:
+        assert (
+            record.generation_state == "pending" and record.delivery_state == "pending"
+        )
+    assert not record.attempts
+
+
+@pytest.mark.parametrize(
+    "method,payload,message",
+    [
+        ("fetch_fixtures_data", None, "player and fixture details"),
+        ("fetch_bootstrap_static", {"events": []}, "next deadline"),
+        ("fetch_team_history", {}, "squad inputs"),
+    ],
+)
+def test_fresh_report_fails_before_writing_when_remote_data_is_missing(
+    subscriber, api, method, payload, message
+):
+    from rivals.services.decision_engine import DecisionUnavailable
+
+    getattr(api, method).return_value = payload
+    original_sync = subscriber.team.last_synced_at
+    with patch(
+        "rivals.services.deadline_digest_service.FplApiService", return_value=api
+    ):
+        with pytest.raises(DecisionUnavailable, match=message):
+            fresh_report(subscriber)
+    subscriber.team.refresh_from_db()
+    assert subscriber.team.last_synced_at == original_sync

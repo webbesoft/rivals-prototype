@@ -214,3 +214,54 @@ def test_incomplete_source_day_retries_without_blocking_other_dates(failure):
     assert complete.exists()
     assert days == ["20261109", "20261108", "20261109"]
     assert summaries == ["a", "b", "b"]
+
+
+def test_completed_extra_time_match_attributes_substitutions_and_set_pieces():
+    def event(kind, minute, actors, period=2, text="", goal=False):
+        return {
+            "type": {"text": kind},
+            "clock": {"displayValue": minute},
+            "period": {"number": period},
+            "participants": [{"athlete": {"id": pid}} for pid in actors],
+            "text": text,
+            "scoringPlay": goal,
+        }
+
+    competition = {"status": {"type": {"completed": True}}}
+    summary = {
+        "header": {"competitions": [competition]},
+        "rosters": [
+            {
+                "team": {"displayName": "Home"},
+                "roster": [
+                    {
+                        "athlete": {"id": pid, "displayName": pid},
+                        "starter": pid in ("A", "B"),
+                    }
+                    for pid in ("A", "B", "C", "D")
+                ],
+            }
+        ],
+        "keyEvents": [
+            event("Goal", "30'", ["A"], text="Direct free kick", goal=True),
+            event(
+                "Goal", "40'", ["B", "A"], text="From a corner assisted by A", goal=True
+            ),
+            event("Substitution", "60'", ["C", "A"]),
+            event("Penalty missed", "90+4'", ["C"]),
+            event("Red Card", "105'", ["B"], period=3),
+            event("Penalty scored", "120'", ["C"], period=5),
+        ],
+    }
+    rows = {r["name"]: r for r in sources.event_rows(summary)}
+    assert {pid: r["minutes"] for pid, r in rows.items()} == {
+        "A": 60,
+        "B": 105,
+        "C": 60,
+        "D": 0,
+    }
+    assert rows["A"]["direct_goals"] == rows["A"]["deadball_assists"] == 1
+    assert rows["B"]["direct_goals"] == rows["B"]["deadball_assists"] == 0
+    assert rows["C"]["penalty_attempts"] == 1
+    competition["status"]["type"]["completed"] = False
+    assert sources.event_rows(summary) == []

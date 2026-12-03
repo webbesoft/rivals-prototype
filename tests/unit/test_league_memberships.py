@@ -221,3 +221,31 @@ def test_wal_allows_readers_during_atomic_publication(tmp_path):
     finally:
         writer.close()
         reader.close()
+
+
+def test_membership_standings_follow_the_linked_team_and_published_rank(owner):
+    member = membership(owner, 91)
+    league, team = member.mini_league, owner.team
+    assert (
+        league.get_user_standing(owner) is None
+        and member.get_user_team_standing() is None
+    )
+    assert team.rank_change_in_league(league.pk) == 0
+    row = MiniLeagueTeam.objects.create(
+        mini_league=league, team=team, current_rank=4, total_points=200
+    )
+    for previous, change, direction in [
+        (None, 0, "no_change"),
+        (6, 2, "up"),
+        (1, -3, "down"),
+    ]:
+        row.previous_rank = previous
+        row.save(update_fields=["previous_rank"])
+        assert league.get_user_standing(owner) == member.get_user_team_standing() == row
+        assert team.rank_change_in_league(league.pk) == row.rank_change == change
+        assert row.rank_change_direction == direction
+    owner.team = None
+    assert (
+        league.get_user_standing(owner) is None
+        and member.get_user_team_standing() is None
+    )

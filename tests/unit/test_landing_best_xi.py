@@ -166,3 +166,97 @@ def test_landing_view_passes_xi_to_template():
         render.call_args.args[2]["best_xi"]
         == service_class.return_value.get_best_xi.return_value
     )
+
+
+def test_captain_and_transfer_lists_use_public_stats_and_reuse_cached_results():
+    from django.core.cache import cache
+
+    service = LandingDataService()
+    data = snapshot()
+    a, b = data["elements"][:2]
+    a.update(selected_by_percent="20", transfers_in_event=50, transfers_out_event=2)
+    b.update(selected_by_percent="9", transfers_in_event=1, transfers_out_event=60)
+    service.fpl_api = Mock()
+    api = service.fpl_api
+    api.fetch_elements.return_value = [a, b]
+    api.fetch_bootstrap_static.return_value = data
+    api.fetch_teams.return_value = data["teams"]
+    api.fetch_fixtures_data.return_value = [
+        {"event": 11, "team_h": a["team"], "team_a": b["team"]}
+    ]
+    cache.clear()
+    try:
+        with patch(
+            "django.utils.timezone.now",
+            return_value=datetime(2026, 11, 10, tzinfo=timezone.utc),
+        ):
+            picks = service.get_top_captain_picks(1)
+            assert picks[0]["name"] == a["web_name"]
+            assert picks[0]["expected_points"] > 0
+            trends = service.get_transfer_trends(1)
+            assert trends["transfers_in"][0] == {
+                "name": a["web_name"],
+                "team": "T1",
+                "cost": a["now_cost"] / 10,
+                "transfers_in_delta": 50,
+            }
+            assert trends["transfers_out"][0]["name"] == b["web_name"]
+            api.fetch_elements.side_effect = AssertionError(
+                "Fresh landing lists should be reused"
+            )
+            assert service.get_top_captain_picks(1) == picks
+            assert service.get_transfer_trends(1) == trends
+    finally:
+        cache.clear()
+
+
+def test_fixture_highlights_use_only_unplayed_matches_in_the_next_scheduled_week(
+    service,
+):
+    service.fpl_api.fetch_teams.return_value = [
+        {"id": 1, "name": "Home FC", "short_name": "HOM"},
+        {"id": 2, "name": "Away FC", "short_name": "AWY"},
+    ]
+    fixture = {
+        "event": 18,
+        "team_h": 1,
+        "team_a": 2,
+        "team_h_difficulty": 1,
+        "team_a_difficulty": 5,
+    }
+    ignored = [
+        dict(fixture, event=17, started=True),
+        dict(fixture, event=None),
+        dict(fixture, finished=True),
+    ]
+    service.fpl_api.fetch_fixtures_data.return_value = ignored
+    assert service.get_fixture_difficulty_highlights() == {
+        "best_fixtures": [],
+        "worst_fixtures": [],
+    }
+    service.fpl_api.fetch_fixtures_data.return_value = [
+        *ignored,
+        fixture,
+        dict(fixture, event=19),
+    ]
+    result = service.get_fixture_difficulty_highlights()
+    easy = {"team": "Home FC", "opponent": "AWY", "difficulty": 1}
+    hard = {"team": "Away FC", "opponent": "HOM", "difficulty": 5}
+    assert result == {"best_fixtures": [easy, hard], "worst_fixtures": [hard, easy]}
+
+
+def test_demo_team_shows_the_last_five_weeks_and_converts_prices(service):
+    service.fpl_api.fetch_team_basic_info.return_value = {
+        "name": "Demo",
+        "player_first_name": "A",
+        "player_last_name": "Manager",
+        "last_deadline_bank": 0,
+        "last_deadline_value": 1013,
+        "summary_event_points": 0,
+    }
+    weeks = [{"event": n} for n in range(1, 8)]
+    service.fpl_api.fetch_team_history.return_value = {"current": weeks}
+    result = service.get_demo_team_data(42)
+    assert result["team_name"] == "Demo" and result["manager_name"] == "A Manager"
+    assert (result["value"], result["bank"], result["gameweek_points"]) == (101.3, 0, 0)
+    assert result["recent_performance"] == weeks[-5:]

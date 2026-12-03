@@ -15,3 +15,17 @@ mypy:
 
 ty:
 	uv run ty check
+
+.PHONY: coverage coverage-python coverage-js
+coverage: coverage-python coverage-js
+
+coverage-python:
+	PYTHON_DOTENV_DISABLED=1 DEBUG=True PASSWORDLESS_AUTH_ENABLED=False FPL_PLAYER_MODEL=heuristic-v1 \
+		SENTRY_DSN= EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend BACKGROUND_TASK_RUN_ASYNC=False \
+		uv run --locked python -m pytest -q --cov --cov-report=term-missing:skip-covered --cov-fail-under=93
+
+coverage-js:
+	node --test --experimental-test-coverage --test-coverage-include-all \
+		--test-coverage-include='assets/js/*.js' --test-coverage-include='templates/pwa/service-worker.js' \
+		--test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=99 \
+		tests/js/*.test.cjs

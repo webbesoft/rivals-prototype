@@ -21,6 +21,7 @@ from starlette.testclient import TestClient
 from rivals.models import (
     FplSnapshot,
     GameweekData,
+    LeagueRankSnapshot,
     LeagueStandingsPage,
     MiniLeague,
     MiniLeagueTeam,
@@ -341,9 +342,43 @@ def test_unknown_season_does_not_expose_unclassified_league_entries(published):
     TrackedTeam.objects.all().delete()
     MiniLeagueTeam.objects.update(season=None)
     reads = PublishedReads(published["user"])
+    assert reads.list_my_leagues()["data"][0]["own_rank"] is None
     assert reads.get_league_standings("league:500")["coverage"] == "unavailable"
     with pytest.raises(ReadUnavailable):
         reads.get_team_summary("entry:200")
+
+
+def test_near_me_uses_the_latest_published_gameweek_rank(published):
+    for week, rank in [(1, 95), (2, 64)]:
+        LeagueRankSnapshot.objects.create(
+            team=published["own"],
+            mini_league=published["league"],
+            season=published["season"],
+            gameweek=week,
+            current_rank=rank,
+            previous_rank=rank + 5,
+            total_points=200,
+        )
+    league = published["league"]
+    league.summary_only = True
+    league.save()
+    LeagueStandingsPage.objects.create(
+        mini_league=league,
+        season=published["season"],
+        number=2,
+        updated_at=timezone.now(),
+        rows=[{"entry": n, "rank": n, "total": 300 - n} for n in range(51, 66)],
+    )
+    reads = PublishedReads(published["user"])
+    data = reads.get_league_standings("league:500", section="near_me")["data"]
+    assert data["own_rank"] == reads.list_my_leagues()["data"][0]["own_rank"]
+    assert (
+        data["own_rank"]["rank"],
+        data["own_rank"]["previous_rank"],
+        data["own_rank"]["gameweek"],
+    ) == (64, 69, 2)
+    assert data["requested_page"] == 2
+    assert [r["rank"] for r in data["rows"]] == list(range(54, 66))
 
 
 def oauth_client(client):
@@ -942,3 +977,135 @@ def test_authentication_does_not_revive_cached_access_after_reconnect(
         assert authenticate(tokens["access_token"], "127.0.0.1")[1] == 401
     assert disconnected
     assert not AccessToken.objects.filter(user=published["user"]).exists()
+
+
+def test_comparison_gap_uses_both_current_season_league_totals(published):
+    reads = PublishedReads(published["user"])
+    args = {"second": "entry:200", "league": "league:500"}
+    result = reads.compare_teams(**args)
+    gap = result["data"]["league_gap"]
+    assert gap["second_minus_first"] == 10
+    assert gap["updated_at"] == published["league"].last_synced_at
+    MiniLeagueTeam.objects.filter(team=published["rival"]).update(season="2024/25")
+    assert reads.compare_teams(**args)["data"]["league_gap"] is None
+
+
+@pytest.mark.parametrize(
+    "method,kwargs,error",
+    [
+        ("get_team_summary", {"team": "42"}, "Team unavailable"),
+        ("get_league_standings", {"league": "500"}, "League unavailable"),
+        (
+            "get_league_standings",
+            {"league": "league:500", "section": "other"},
+            "near_me",
+        ),
+        ("get_team_history", {"season": "2026"}, "Season unavailable"),
+        ("get_team_history", {"season": "2026/28"}, "Season unavailable"),
+        ("get_team_history", {"start": 3, "end": 2}, "Start gameweek"),
+        ("list_my_rivals", {"limit": 51}, "between 1 and 50"),
+        ("get_upcoming_fixtures", {"team": "me", "clubs": []}, "Choose one"),
+        ("get_upcoming_fixtures", {"players": ["player:2023/24:1"]}, "current season"),
+        ("get_upcoming_fixtures", {"clubs": ["club:99"]}, "Club unavailable"),
+    ],
+)
+def test_read_errors_explain_invalid_selections(published, method, kwargs, error):
+    with pytest.raises(ReadUnavailable, match=error):
+        getattr(PublishedReads(published["user"]), method)(**kwargs)
+
+
+def test_fixture_reads_distinguish_missing_players_squads_and_decision_week(published):
+    reads = PublishedReads(published["user"])
+    with pytest.raises(ReadUnavailable, match="Player unavailable"):
+        reads.get_upcoming_fixtures(players=[f"player:{reads.season}:12345"])
+    SquadHistory.objects.filter(team=published["own"]).delete()
+    assert reads.get_upcoming_fixtures(team="me")["coverage"] == "unavailable"
+    snap = FplSnapshot.objects.get(key="bootstrap")
+    snap.payload["events"] = []
+    snap.save()
+    assert reads.get_upcoming_fixtures(clubs=["club:1"])["coverage"] == "unavailable"
+
+
+def test_team_summary_uses_latest_recorded_bank_even_when_it_is_zero(published):
+    GameweekData.objects.filter(team=published["own"], gameweek=1).update(bank=50)
+    GameweekData.objects.filter(team=published["own"], gameweek=2).update(bank=0)
+    result = PublishedReads(published["user"]).get_team_summary()
+    assert result["data"]["bank"]["value"] == 0
+    assert result["data"]["bank"]["unit"] == "GBP_millions"
+
+
+def test_published_reads_require_an_active_verified_and_onboarded_account(
+    published, settings
+):
+    user = published["user"]
+    user.is_verified = False
+    with pytest.raises(ReadUnavailable, match="verified active"):
+        PublishedReads(user)
+    user.is_verified = True
+    user.team = None
+    settings.PASSWORDLESS_AUTH_ENABLED = True
+    with pytest.raises(ReadUnavailable, match="Connect your FPL team"):
+        PublishedReads(user)
+    settings.PASSWORDLESS_AUTH_ENABLED = False
+    with pytest.raises(ReadUnavailable, match="Link your team"):
+        PublishedReads(user).get_team_summary()
+
+
+@pytest.mark.parametrize("unknown", [True, False])
+def test_tool_errors_are_actionable_without_exposing_backend_details(unknown):
+    name = "unknown" if unknown else "get_my_context"
+    saved = principal.set(1)
+    try:
+        with patch(
+            "rivals_mcp.server.run_read",
+            side_effect=RuntimeError("private database details"),
+        ) as read:
+            result = asyncio.run(call_tool(name, {}))
+    finally:
+        principal.reset(saved)
+    assert result.isError
+    assert result.content[0].model_dump()["text"] == (
+        "Unknown tool." if unknown else "Rivals data is temporarily unavailable."
+    )
+    assert read.call_count == int(not unknown)
+
+
+def test_head_to_head_read_explains_why_classic_standings_are_unavailable(published):
+    league = published["league"]
+    league.scoring_type = "h"
+    league.save(update_fields=["scoring_type"])
+    result = PublishedReads(published["user"]).get_league_standings("league:500")
+    assert result["coverage"] == "unavailable" and result["data"]["rows"] == []
+    assert result["data"]["own_rank"]["rank"] == 2
+    assert any("Head-to-head" in reason for reason in result["assumptions"])
+
+
+def test_mcp_transport_reports_rate_limits_timeouts_and_insufficient_scope():
+    headers = {"Authorization": "Bearer test-token"}
+    with (
+        override_settings(ALLOWED_HOSTS=["testserver"]),
+        TestClient(create_app()) as http,
+        patch(
+            "rivals_mcp.server.authenticate",
+            side_effect=[(12, 429), (1, 200), (None, 403)],
+        ),
+        patch(
+            "rivals_mcp.server.StreamableHTTPSessionManager.handle_request",
+            side_effect=TimeoutError,
+        ),
+    ):
+        limited = http.get("/mcp", headers=headers)
+        assert limited.status_code == 429
+        assert limited.headers["Retry-After"] == "12"
+        assert limited.json()["error"] == "Too many requests"
+        timed_out = http.get("/mcp", headers=headers)
+        assert (
+            timed_out.status_code == 504
+            and timed_out.headers["Cache-Control"] == "no-store"
+        )
+        assert timed_out.json()["error"] == "Rivals request timed out"
+        forbidden = http.get("/mcp", headers=headers)
+        assert (
+            forbidden.status_code == 403
+            and "insufficient_scope" in forbidden.headers["WWW-Authenticate"]
+        )

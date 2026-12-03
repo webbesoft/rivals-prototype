@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { runInNewContext } = require('node:vm');
+const { runBrowserScript } = require('./browser-script.cjs');
 
 const players = [
   { id: 1, name: 'Goalkeeper', position: 1, club: 'ARS', points: [2, 2, 2, 2, 2, 2] },
@@ -40,14 +39,16 @@ function setup({ sells = ['', ''], buys = ['', ''], loaded = true, horizon = 3, 
     addEventListener: (name, handler) => { listeners[name] = handler; },
     querySelectorAll: () => loaded ? [route] : [],
   };
-  runInNewContext(readFileSync('assets/js/transfer-route.js', 'utf8'), {
+  runBrowserScript('assets/js/transfer-route.js', {
     document,
     Option: function (text, value) { this.text = text; this.value = value; },
   });
   return {
+    changeWeek: target => listeners.change({ target }),
     controls, changes, horizon: horizonControl, windowLabel,
     change: target => changes.forEach(handler => handler({ target })),
-    load: () => listeners['htmx:load']({ detail: { elt: route } }),
+    ready: () => listeners.DOMContentLoaded(),
+    load: (event = { detail: { elt: route } }) => listeners['htmx:load'](event),
   };
 }
 
@@ -150,4 +151,25 @@ test('changing Plan ahead updates both point differences and the displayed gamew
 test('the displayed range stops at the last gameweek of the season', () => {
   const { windowLabel } = setup({ start: 38, horizon: 6 });
   assert.equal(windowLabel.textContent, 'GW38');
+});
+
+test('the pitch and route week switches mirror each other in both directions', () => {
+  const page = setup();
+  for (const [id, other] of [['week-12', 'route-week-12'], ['route-week-13', 'week-13']]) {
+    const toggle = { checked: false };
+    page.changeWeek({
+      id, matches: () => true,
+      closest: () => ({ querySelector: selector => selector === '#' + other ? toggle : null }),
+    });
+    assert.equal(toggle.checked, true);
+  }
+});
+
+test('rescanning after page load and unrelated HTMX updates preserves the current route', () => {
+  const page = setup({ sells: ['3', ''], buys: ['5', ''] });
+  page.ready();
+  page.load({ target: {} });
+  page.changeWeek({ closest: () => null });
+  assert.equal(page.changes.length, 1);
+  assert.equal(page.controls.in_1.value, '5');
 });

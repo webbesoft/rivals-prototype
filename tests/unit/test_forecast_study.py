@@ -365,3 +365,103 @@ def test_shadow_attacker_controls_reproduce_v12_and_remove_only_combined_calibra
         predictions["11"]["scores"][FIXTURE_CONTROL]
         != predictions["11"]["scores"][REFERENCE]
     )
+
+
+def test_completed_match_history_trains_replayable_bonus_and_defensive_projections():
+    f = frame()
+    f["fixtures"] = [dict(f["fixtures"][0], team_h=1, team_a=2)]
+    f["histories"] = {}
+    for p in f["players"]:
+        p["team"] = 1 if p["id"] % 2 else 2
+        f["histories"][p["id"]] = [
+            dict(
+                fixture=90,
+                kickoff_time="2026-11-01T12:00:00Z",
+                minutes=90,
+                starts=1,
+                team=p["team"],
+                was_home=p["team"] == 1,
+                bps=10 + p["id"],
+                saves=2,
+                defensive_contribution=12,
+                expected_goals_conceded=1,
+                goals_scored=0,
+                assists=0,
+                clean_sheets=0,
+                expected_goals=0.1,
+                saves_inside_box=1,
+            )
+        ]
+    f["players"][-1].update(status="i")
+    frozen = freeze(f)
+    leg = predict(frozen)["11"]["fixtures"]["1"]
+    replay = predict(frozen)["11"]["fixtures"]["1"]
+    assert leg["bps_coverage"] == {
+        "keeper_appearances": 2,
+        "keepers_with_save_location": 2,
+        "keepers_with_big_chance_saves": 0,
+    }
+    rows = leg["models"]["combined"]
+    assert replay["models"]["combined"] == rows
+    assert rows["15"]["bonus"] == rows["15"]["dc"] == 0
+    assert rows["1"]["dc"] == rows["2"]["dc"] == 0
+    assert any(0 < p["bonus"] <= 3 for p in rows.values())
+    assert 0 < rows["3"]["dc"] <= rows["3"]["play"]
+    for pid, row in rows.items():
+        assert row["bonus"] == leg["models"]["match-bonus"][pid]["bonus"]
+        assert row["components"]["bonus"] == row["bonus"]
+        assert row["components"]["defensive_contribution"] == pytest.approx(
+            2 * row["dc"]
+        )
+
+
+def test_goal_training_uses_only_completed_earlier_weeks_at_the_group_deadline():
+    from rivals.services.forecast_study.team_goals import sample
+
+    def match(fid, week, day, goals, xg):
+        return dict(
+            id=fid,
+            event=week,
+            team_h="A",
+            team_a="B",
+            goals=goals,
+            xg=xg,
+            kickoff_time=f"2026-10-{day:02d}T15:00:00Z",
+        )
+
+    prior = match(1, 1, 1, [3, 1], [3.0, 1.0])
+    delayed = match(2, 1, 14, [9, 9], [8.0, 8.0])
+    target = match(3, 2, 8, [2, 0], [1.5, 0.5])
+    second_leg = match(4, 2, 16, [1, 1], [0.5, 0.5])
+    rows = sample([prior, delayed, target, second_leg])
+    expected = sample([prior, target])[-2:]
+    assert rows[4:6] == expected
+    assert [r[1] for r in rows[6:]] == [r[1] for r in expected]
+    assert all(features[2] for _, features, _ in expected)
+    assert sample([dict(prior, xg=[None, 1.0]), target])[-1][1][2] is False
+
+
+def test_goal_archive_excludes_one_sided_fixtures_and_results_without_scores(tmp_path):
+    from rivals.services.forecast_study.team_goals import (
+        archive_matches,
+        fit_team_goals,
+    )
+
+    archive = tmp_path / "season.csv"
+    archive.write_text(
+        "GW,kickoff_time,fixture,team,was_home,minutes,team_h_score,team_a_score,own_goals\n"
+        "1,2026-10-01T12:00:00Z,1,A,true,90,3,1,0\n"
+        "1,2026-10-01T12:00:00Z,2,A,true,90,,1,0\n"
+        "1,2026-10-01T12:00:00Z,2,B,false,90,,1,0\n"
+        "1,2026-10-01T12:00:00Z,3,A,true,90,2,1,1\n"
+        "1,2026-10-01T12:00:00Z,3,B,false,90,2,1,0\n"
+    )
+    (match,) = archive_matches(archive)
+    assert (match["id"], match["goals"], match["own"], match["xg"]) == (
+        3,
+        [2, 1],
+        1,
+        [None, None],
+    )
+    with pytest.raises(ValueError, match="2022/2023"):
+        fit_team_goals(archive, archive, {})

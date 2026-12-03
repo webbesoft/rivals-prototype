@@ -399,3 +399,25 @@ def test_explicit_global_address_accepted_and_dot_hosts_rejected(production):
     )
     with pytest.raises(ImproperlyConfigured, match="ALLOWED_HOSTS"):
         validate_production_settings(production)
+
+
+def test_runtime_check_validates_the_selected_model_and_resolved_settings(
+    settings, production
+):
+    from io import StringIO
+    from django.core.management import call_command, CommandError
+
+    for key, value in production.items():
+        setattr(settings, key, value)
+    settings.DEBUG = False
+    settings.FPL_PLAYER_MODEL = "heuristic-v1"
+    out = StringIO()
+    call_command("check_production_config", stdout=out)
+    assert "Production configuration is valid." in out.getvalue()
+    settings.ALLOWED_HOSTS = []
+    with pytest.raises(CommandError, match="ALLOWED_HOSTS"):
+        call_command("check_production_config")
+    settings.DEBUG = True
+    settings.FPL_PLAYER_MODEL = "missing"
+    with pytest.raises(CommandError, match="FPL_PLAYER_MODEL"):
+        call_command("check_production_config")

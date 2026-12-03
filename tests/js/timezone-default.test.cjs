@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { runBrowserScript } = require('./browser-script.cjs');
 const { readFileSync } = require('node:fs');
 const { runInNewContext } = require('node:vm');
 
@@ -32,7 +33,7 @@ function detect({ zone = 'Africa/Harare', status = 204, offline = false, editing
     .match(/<script id="timezone-edit-tracker">([\s\S]*?)<\/script>/);
   if (trackerAvailable && tracker) runInNewContext(tracker[1], context);
   if (editingBeforeScript) edit();
-  runInNewContext(readFileSync('assets/js/timezone-default.js', 'utf8'), context);
+  runBrowserScript('assets/js/timezone-default.js', context);
   respond({ ok: status >= 200 && status < 300 });
   return { requests, input, reloads: () => reloads };
 }
@@ -89,4 +90,18 @@ test('a browser without a detected timezone uses the editable server fallback', 
   await settled();
   assert.equal(app.requests.length, 0);
   assert.equal(app.reloads(), 0);
+});
+
+test('a missing timezone API leaves the form available without posting', () => {
+  runBrowserScript('assets/js/timezone-default.js', {
+    document: { currentScript: { dataset: {} } }, Intl: {},
+    fetch: () => assert.fail('unexpected timezone request'),
+  });
+});
+
+test('missing script configuration leaves timezone selection to the profile form', () => {
+  runBrowserScript('assets/js/timezone-default.js', {
+    document: { currentScript: null },
+    fetch: () => assert.fail('unexpected timezone request'),
+  });
 });

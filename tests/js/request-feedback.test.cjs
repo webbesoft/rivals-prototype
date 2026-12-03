@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
-const { runInNewContext } = require('node:vm');
+const { runBrowserScript } = require('./browser-script.cjs');
 
 // Small DOM fixture; these tests exercise events rather than exported internals.
 class Element {
@@ -37,12 +36,12 @@ class Element {
   closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) || null; }
 }
 
-function setup() {
+function setup({ announcer = true } = {}) {
   const listeners = {}, windowListeners = {}, timers = [];
   const status = { hidden: true, textContent: '' };
-  runInNewContext(readFileSync('assets/js/request-feedback.js', 'utf8'), {
+  runBrowserScript('assets/js/request-feedback.js', {
     document: {
-      querySelector: () => status,
+      querySelector: () => announcer ? status : null,
       addEventListener(name, handler, capture = false) {
         (listeners[name] ||= []).push({ handler, capture });
       },
@@ -147,15 +146,35 @@ test('modified clicks, downloads, external links and local anchors stay native',
   for (const [href, options, attrs] of [
     ['/teams/2/', { ctrlKey: true }, {}],
     ['/teams/2/', { metaKey: true }, {}],
+    ['/teams/2/', { shiftKey: true }, {}],
+    ['/teams/2/', { altKey: true }, {}],
     ['/teams/2/', { button: 1 }, {}],
     ['/report.png', {}, { download: '' }],
     ['https://example.com/', {}, {}],
-    ['#', {}, {}], ['#lineup', {}, {}],
+    ['#', {}, {}], ['#lineup', {}, {}], ['/teams/1/#lineup', {}, {}],
+    ['/teams/2/', {}, { 'data-no-loading': '' }],
   ]) {
     const s = setup(), link = new Element('a', { href, ...attrs });
     assert.equal(s.fire('click', link, options).defaultPrevented, false);
     assert.equal(s.status.hidden, true);
   }
+});
+
+test('links and forms opening a separate tab leave the current page ready', () => {
+  const page = setup();
+  const link = new Element('a', { href: '/teams/2/' });
+  link.target = '_blank';
+  page.fire('click', link);
+  const form = new Element('form');
+  const submitter = new Element('button', { type: 'submit' }, form);
+  submitter.formTarget = '_blank';
+  page.fire('submit', form, { submitter });
+  form.target = '_blank';
+  page.fire('submit', form);
+  page.flush();
+  assert.equal(submitter.disabled, false);
+  assert.equal(link.getAttribute('aria-busy'), null);
+  assert.equal(page.status.hidden, true);
 });
 
 test('dialog forms, invalid/canceled submissions and local buttons never lock', () => {
@@ -203,4 +222,49 @@ test('cancellation by a later event handler restores the action', () => {
   s.flush();
   assert.equal(button.disabled, false);
   assert.equal(s.status.hidden, true);
+});
+
+test('finishing a request restores the pre-existing accessibility state', () => {
+  const page = setup(), xhr = {};
+  const link = new Element('a', { 'hx-get': '/panel', 'aria-busy': 'false', 'aria-disabled': 'false' });
+  page.ajax('beforeRequest', link, xhr);
+  assert.equal(link.getAttribute('aria-busy'), 'true');
+  page.ajax('afterRequest', link, xhr);
+  assert.equal(link.getAttribute('aria-busy'), 'false');
+  assert.equal(link.getAttribute('aria-disabled'), 'false');
+});
+
+test('cancelled native navigation and form submission restore loading state', () => {
+  for (const [name, target] of [['click', new Element('a', { href: '/teams/2/' })], ['submit', new Element('form')]]) {
+    const page = setup();
+    const event = page.fire(name, target);
+    assert.equal(page.status.hidden, false);
+    event.preventDefault();
+    page.flush();
+    assert.equal(page.status.hidden, true);
+  }
+});
+
+test('restoring a page before deferred submit runs keeps its form enabled even without an announcer', () => {
+  const page = setup({ announcer: false });
+  const form = new Element('form');
+  const button = new Element('button', { type: 'submit' }, form);
+  page.fire('submit', form);
+  page.pageshow(true);
+  page.flush();
+  assert.equal(button.disabled, false);
+  assert.equal(button.getAttribute('aria-busy'), null);
+});
+
+test('HTMX announces the triggering submitter and permits unrelated clicks inside a pending form', () => {
+  const page = setup(), form = new Element('form'), xhr = {};
+  const submitter = new Element('button', { type: 'submit' }, form);
+  submitter.dataset.loadingLabel = 'Saving plan…';
+  page.ajax('beforeRequest', form, xhr, { requestConfig: { triggeringEvent: { submitter } } });
+  assert.equal(page.status.textContent, 'Saving plan…');
+  assert.equal(page.fire('click', new Element('div', {}, form)).defaultPrevented, false);
+  assert.equal(page.fire('click', new Element('button', { type: 'button' }, form)).defaultPrevented, false);
+  assert.equal(page.fire('click', new Element('button', { type: 'submit' }, form)).defaultPrevented, true);
+  page.ajax('afterRequest', form, xhr);
+  assert.equal(page.status.hidden, true);
 });

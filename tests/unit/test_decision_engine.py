@@ -2130,3 +2130,54 @@ def test_free_hit_holds_when_benchmark_gap_is_small(manager, api):
     advice = chip_advice(engine, engine.evaluate(engine.ids))[2]
     assert advice["status"] == "Hold for now"
     assert advice["projected_gain"] == 0
+
+
+def test_journal_status_updates_only_the_owners_record_and_accepts_known_choices(
+    client, manager
+):
+    record = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=11,
+        fingerprint="saved-plan",
+    )
+    url = reverse("rivals:decisions.status", args=[record.pk])
+    client.force_login(manager)
+    for choice, expected in [
+        ("acted", "acted"),
+        ("unknown", "acted"),
+        ("held", "held"),
+    ]:
+        assert client.post(url, {"status": choice}).url == reverse(
+            "rivals:decisions.journal"
+        )
+        record.refresh_from_db()
+        assert record.status == expected
+    other = get_user_model().objects.create_user(
+        username="reader", email="reader@example.test"
+    )
+    client.force_login(other)
+    assert client.post(url, {"status": "planned"}).status_code == 404
+    record.refresh_from_db()
+    assert record.status == "held"
+
+
+def test_planner_rejects_unusable_selections_and_explains_missing_forecasts(
+    client, manager, api
+):
+    client.force_login(manager)
+    assert client.put(reverse("rivals:decisions.workspace")).status_code == 400
+    assert (
+        client.get(
+            reverse("rivals:decisions.rivals"), {"target_league": "invalid"}
+        ).status_code
+        == 400
+    )
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        url = reverse("rivals:decisions.players", args=[1, 8])
+        response = client.get(url)
+        assert response.status_code == 400 and b"same position" in response.content
+        api.fetch_bootstrap_static.return_value = None
+        response = client.get(url)
+        assert response.status_code == 200 and response.context["error"]
