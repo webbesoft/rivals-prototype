@@ -1,6 +1,5 @@
 """Shared forecast presentation for the planner and deadline emails."""
 
-
 from typing import TypedDict
 
 
@@ -8,6 +7,87 @@ class PitchRow(TypedDict):
     label: str
     position: int
     players: list[dict]
+
+
+def pitch_layout(players, xi):
+    starters = [p for p in players if p["id"] in xi]
+    rows: list[PitchRow] = [
+        {
+            "label": label,
+            "position": kind,
+            "players": [p for p in starters if p["element_type"] == kind],
+        }
+        for kind, label in (
+            (1, "Goalkeeper"),
+            (2, "Defenders"),
+            (3, "Midfielders"),
+            (4, "Forwards"),
+        )
+    ]
+    return {
+        "rows": rows,
+        "formation": "-".join(str(len(row["players"])) for row in rows[1:]),
+        "bench": sorted(
+            (p for p in players if p["id"] not in xi),
+            key=lambda p: (p["element_type"] != 1, -p["fixture"]["points"], p["id"]),
+        ),
+    }
+
+
+def saved_pitch_weeks(engine, rows, frame=None):
+    gameweeks = frame["weeks"] if frame else engine.weeks
+    rows = [row for row in rows if row["gameweek"] in gameweeks]
+    ids = {pid for row in rows for pid in row["ids"]}
+    forecasts = {
+        p["id"]: p for p in engine.player_forecasts(ids & engine.players.keys())
+    }
+    weeks = []
+    for row in rows:
+        week = row["gameweek"]
+        index = gameweeks.index(week)
+        # A missing player in a later week must not hide the opening squad.
+        if not row["ids"] or any(pid not in forecasts for pid in row["ids"]):
+            break
+        players = []
+        for pid in row["ids"]:
+            player = frame["players"].get(str(pid)) if frame else None
+            if player:
+                fixture = {
+                    "gameweek": week,
+                    "opponents": player["fixtures"][index],
+                    "points": round(player["scores"][index], 1),
+                }
+            else:
+                fixture = next(
+                    (f for f in forecasts[pid]["schedule"] if f["gameweek"] == week),
+                    None,
+                )
+                if fixture is None:
+                    return weeks
+            players.append(
+                {
+                    **forecasts[pid],
+                    "is_captain": pid == row["captain"],
+                    "is_vice_captain": pid == row.get("vice"),
+                    "fixture": fixture,
+                }
+            )
+        points = (
+            row["gross_points"] if row["hit"] is None else row["points"] + row["hit"]
+        )
+        weeks.append(
+            {
+                **pitch_layout(players, row["xi"]),
+                "gameweek": week,
+                "chip_name": row["chip_name"],
+                "points": round(points, 1),
+                "net_points": (
+                    round(row["points"], 1) if row["points"] is not None else None
+                ),
+                "hit": row["hit"],
+            }
+        )
+    return weeks
 
 
 def planner_pitch_weeks(report, route=None, forecasts=None):
@@ -27,7 +107,9 @@ def planner_pitch_weeks(report, route=None, forecasts=None):
         players: list[dict] = []
         for player in (forecasts if forecasts is not None else report["players"]):
             if deferred_week:
-                missing = slots if lineup["gameweek"] < deferred_week else slots.values()
+                missing = (
+                    slots if lineup["gameweek"] < deferred_week else slots.values()
+                )
                 if player["id"] in missing:
                     continue
             fixture = next(
@@ -46,36 +128,13 @@ def planner_pitch_weeks(report, route=None, forecasts=None):
                     and (lineup.get("selection") == "planned" or fixture["points"] > 0),
                 }
             )
-        starters = [p for p in players if p["id"] in lineup["xi"]]
-        rows: list[PitchRow] = [
-            {
-                "label": label,
-                "position": kind,
-                "players": [p for p in starters if p["element_type"] == kind],
-            }
-            for kind, label in (
-                (1, "Goalkeeper"),
-                (2, "Defenders"),
-                (3, "Midfielders"),
-                (4, "Forwards"),
-            )
-        ]
         weeks.append(
             {
+                **pitch_layout(players, lineup["xi"]),
                 "gameweek": lineup["gameweek"],
                 "selection": lineup.get("selection", "optimised"),
                 "points": points,
                 "benchmark": comparison,
-                "rows": rows,
-                "formation": "-".join(str(len(row["players"])) for row in rows[1:]),
-                "bench": sorted(
-                    (p for p in players if p["id"] not in lineup["xi"]),
-                    key=lambda p: (
-                        p["element_type"] != 1,
-                        -p["fixture"]["points"],
-                        p["id"],
-                    ),
-                ),
             }
         )
     return weeks

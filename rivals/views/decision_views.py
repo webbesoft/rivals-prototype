@@ -18,8 +18,15 @@ from django.views.decorators.gzip import gzip_page
 
 from rivals.forms import DecisionInputForm, LineupInputForm
 from core.rate_limits import rate_limit
-from rivals.services.saved_window import activate_record, save_path
-from rivals.services.planner_presentation import planner_pitch_weeks
+from rivals.services.saved_window import (
+    activate_record,
+    covers_deadline,
+    save_path,
+    saved_squad_rows,
+    selected_decision,
+)
+from rivals.services.window_results import published, saved_route
+from rivals.services.planner_presentation import planner_pitch_weeks, saved_pitch_weeks
 from rivals.services.ai_credentials import configured
 from rivals.models import DecisionRecord, Team, TeamPlanningInput
 from rivals.services.decision_engine import DecisionEngine, DecisionUnavailable, digest
@@ -66,11 +73,41 @@ def report_context(report, user):
 
 
 def outlook_context(engine, report, manual=None):
-    saved = engine.saved.active_decision if engine.saved else None
     option = manual
     if not option:
-        if not saved or saved.snapshot.get("window"):
+        week = report["gameweek"]
+        season = engine.context["season"]
+        saved = selected_decision(engine.user, season, week)
+        if not saved:
             return {}
+        if saved.snapshot.get("window"):
+            rows = saved_squad_rows(saved)
+            frame = None
+            warning = ""
+            current = False
+            base = published(engine.user)
+            if (
+                base
+                and base.frame["season"] == season
+                and base.frame["weeks"][0] == week
+            ):
+                route, current, warning = saved_route(base, saved)
+                frame = base.frame
+                if route and current:
+                    rows = route["rows"]
+                if not current:
+                    warning = ""
+            weeks = saved_pitch_weeks(engine, rows, frame)
+            return {
+                "window_outlook": True,
+                "outlook_at_save_time": not current or bool(warning),
+                "route_weeks": weeks,
+                "route_warning": (
+                    warning
+                    if weeks
+                    else "Player details for your saved lineup are unavailable."
+                ),
+            }
         chosen = saved.snapshot.get("chosen", {})
         moves = [(move["out"], move["in"]) for move in chosen.get("moves", [])]
         option = engine.candidate(
@@ -80,7 +117,10 @@ def outlook_context(engine, report, manual=None):
         )
         if not option:
             return {
-                "route_warning": "Your saved route no longer fits the current squad or budget. Revise it in the planner."
+                "route_warning": "Your saved route no longer fits the current squad or budget. Revise it in the planner.",
+                "window_outlook": True,
+                "outlook_at_save_time": True,
+                "route_weeks": saved_pitch_weeks(engine, saved_squad_rows(saved)),
             }
     baseline = engine.evaluate(engine.ids)
     best = report.get("best")
@@ -608,7 +648,7 @@ def select_decision(request, decision_id):
                 )
             messages.success(request, f"Your saved path is active from GW{week}.")
             return redirect("rivals:decisions")
-        if record.gameweek != week:
+        if not covers_deadline(record, week):
             raise ValueError("Choose a plan for the upcoming deadline.")
         engine.prepare(engine.inputs())
         moves = [(m["out"], m["in"]) for m in record.snapshot["chosen"]["moves"]]
@@ -618,7 +658,7 @@ def select_decision(request, decision_id):
             transfer_week=record.snapshot["chosen"].get("deferred_week"),
         ):
             raise ValueError("This route no longer fits your squad or budget.")
-        activate_record(record)
+        activate_record(record, week)
         messages.success(request, "Your outlook now uses this saved plan.")
         return redirect("rivals:decisions")
     except (DecisionUnavailable, ValueError, KeyError) as error:
@@ -644,6 +684,13 @@ def journal(request):
             else None
         )
         window = record.snapshot.get("window")
+        record.can_select_transfer = bool(
+            not window
+            and week
+            and record.team_id == request.user.team_id
+            and record.season == upcoming.get("season")
+            and covers_deadline(record, week)
+        )
         if (
             window
             and week

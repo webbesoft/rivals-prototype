@@ -4,7 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from rivals.models import WindowSearch, SyncState, TeamPlanningInput
-from .saved_window import selected_decision
+from .saved_window import saved_squad_rows, selected_decision
 from .decision_engine import DecisionEngine, digest
 from .window_planner import CHIP_NAMES, WindowPlanner
 
@@ -41,10 +41,39 @@ def published(user):
     return current_publications(user).first()
 
 
-def window_overview(user, context=None):
+def saved_route(publication, active):
+    """Prefer the worker's replay, or show the newly selected path while it refreshes."""
+    if (
+        publication.result.get("saved_id") == active.pk
+        and publication.result.get("saved_fingerprint") == active.fingerprint
+    ):
+        if route := publication.result.get("saved"):
+            return route, True, ""
+        return (
+            None,
+            True,
+            "Your saved plan no longer fits the current squad, chips or budget.",
+        )
+    route = active.snapshot.get("window")
+    if route and route["rows"][0]["gameweek"] == publication.frame["weeks"][0]:
+        return route, False, ""
+    return None, False, "Your saved transfers will appear when the plan updates."
+
+
+def window_overview(user, context=None, *, squad=False):
     """Read the opening decision without loading the forecast or alternative paths."""
     from django.db.models import F
 
+    saved_fields = (
+        {
+            "season": F("frame__season"),
+            "saved_id": F("result__saved_id"),
+            "saved_version": F("result__saved_fingerprint"),
+            "saved_first": F("result__saved__rows__0"),
+        }
+        if squad
+        else {}
+    )
     summary = (
         current_publications(user)
         .values(
@@ -52,19 +81,37 @@ def window_overview(user, context=None):
             weeks=F("frame__weeks"),
             first=F("result__paths__0__rows__0"),
             gain=F("result__paths__0__gain"),
+            **saved_fields,
         )
         .first()
     )
-    if not summary:
+    if summary:
+        if summary["prepared_at"] <= timezone.now() - timezone.timedelta(hours=4):
+            queue_window(user.pk, user.team_id, context)
+        week = summary["weeks"][0]
+        season = summary.get("season")
+    else:
         from .gameweek_context_service import GameweekContextService
 
         context = context if context is not None else GameweekContextService.cached()
-        if context.get("decision_gameweek"):
-            queue_window(user.pk, user.team_id, context)
-            return {"waiting": True}
-    elif summary["prepared_at"] <= timezone.now() - timezone.timedelta(hours=4):
+        week = context.get("decision_gameweek")
+        season = context.get("season")
+        if not week:
+            return None
         queue_window(user.pk, user.team_id, context)
-    return summary
+        summary = {"waiting": True}
+    active = selected_decision(user, season, week) if squad and season else None
+    if not active:
+        return summary
+    if (
+        active.snapshot.get("window")
+        and summary.get("saved_id") == active.pk
+        and summary.get("saved_version") == active.fingerprint
+        and summary.get("saved_first")
+    ):
+        return {"first": summary["saved_first"], "saved": True}
+    first = next((r for r in saved_squad_rows(active) if r["gameweek"] == week), None)
+    return {"first": first, "saved": True, "at_save_time": True}
 
 
 def queue_window(user_id, team_id, context=None, *, force=False):

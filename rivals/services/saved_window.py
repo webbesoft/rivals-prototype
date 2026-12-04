@@ -8,23 +8,32 @@ from rivals.models import DecisionRecord, TeamPlanningInput
 from .decision_engine import digest
 
 
-def overlapping_window(user, season, week):
-    # Older journal entries can have several alternatives for the same deadline.
-    previous = (
-        TeamPlanningInput.objects.filter(
-            user=user,
-            team_id=user.team_id,
-            season=season,
-            gameweek__range=(week - 5, week),
-            active_decision__snapshot__window__isnull=False,
-        )
-        .order_by("-gameweek")
-        .select_related("active_decision")
-        .first()
+def covers_deadline(record, week):
+    if window := record.snapshot.get("window"):
+        rows = window["rows"]
+        return rows[0]["gameweek"] <= week <= rows[-1]["gameweek"]
+    due = record.snapshot.get("chosen", {}).get("deferred_week") or record.gameweek
+    return record.gameweek <= week <= due
+
+
+def selected_decision(user, season, week, *, window_only=False):
+    selections = TeamPlanningInput.objects.filter(
+        user=user,
+        team_id=user.team_id,
+        season=season,
+        gameweek__range=(week - 5, week),
+        active_decision__isnull=False,
     )
-    selected = previous.active_decision if previous else None
-    if selected and selected.snapshot["window"]["rows"][-1]["gameweek"] >= week:
-        return selected
+    if window_only:
+        selections = selections.filter(active_decision__snapshot__window__isnull=False)
+    for planning in (
+        selections.select_related("active_decision")
+        .order_by("-gameweek")
+        .iterator(chunk_size=1)
+    ):
+        if covers_deadline(planning.active_decision, week):
+            return planning.active_decision
+    # Older journal entries may predate an explicit selection.
     records = DecisionRecord.objects.filter(
         user=user,
         team_id=user.team_id,
@@ -38,17 +47,37 @@ def overlapping_window(user, season, week):
     )
 
 
-def selected_decision(user, season, week):
-    planning = (
-        TeamPlanningInput.objects.filter(
-            user=user, team_id=user.team_id, season=season, gameweek=week
-        )
-        .select_related("active_decision")
-        .first()
+def saved_squad_rows(record):
+    """Read the weekly squads frozen in either kind of journal entry."""
+    snapshot = record.snapshot
+    if window := snapshot.get("window"):
+        return window["rows"]
+    chosen = snapshot.get("chosen", {})
+    move_week = chosen.get("deferred_week") or record.gameweek
+    report = snapshot.get("report", {})
+    original_ids = report.get("inputs", {}).get("ids", [])
+    names = {p["id"]: p["name"] for p in report.get("players", [])}
+    names.update(
+        {m["in"]: m["in_name"] for m in chosen.get("moves", []) if "in_name" in m}
     )
-    if planning and planning.active_decision_id:
-        return planning.active_decision
-    return overlapping_window(user, season, week)
+    rows = []
+    for lineup in chosen.get("lineups", []):
+        week = lineup["gameweek"]
+        hit = chosen.get("hits") if week == move_week else 0
+        rows.append(
+            {
+                **lineup,
+                "ids": original_ids if week < move_week else chosen.get("ids", []),
+                "captain_name": names.get(
+                    lineup["captain"], f"Player #{lineup['captain']}"
+                ),
+                "hit": hit,
+                "points": lineup["points"] - hit if hit is not None else None,
+                "gross_points": lineup["points"],
+                "chip_name": "",
+            }
+        )
+    return rows
 
 
 def activate_record(record, gameweek=None):
@@ -98,7 +127,7 @@ def save_path(user, frame, route, baseline, fingerprint, model, inputs, *, resum
     else:
         record = selected_decision(user, season, start)
         if record and not record.snapshot.get("window"):
-            record = overlapping_window(user, season, start)
+            record = selected_decision(user, season, start, window_only=True)
     if record and record.snapshot.get("choice", record.fingerprint) == fingerprint:
         activate_record(record, start)
         return record

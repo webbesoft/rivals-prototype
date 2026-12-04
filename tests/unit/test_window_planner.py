@@ -301,13 +301,18 @@ def test_worker_publication_pin_save_and_stale_inputs(
             == 302
         )
         api.fetch_bootstrap_static.return_value["elements"][0]["now_cost"] += 1
-        assert (
-            client.post(
-                reverse("rivals:decisions.window.save"), {"choice": token}
-            ).status_code
-            == 400
+        original_fingerprint = saved.fingerprint
+        stale = client.post(
+            reverse("rivals:decisions.window.save"), {"choice": token}, follow=True
         )
-        queue_window(manager.pk, manager.team_id, force=True)
+        assert stale.status_code == 200
+        assert b"Your forecast changed" in stale.content
+        assert b"Transfer and chip planner" in stale.content
+        assert b'class="app-notice app-notice-error"' in stale.content
+        assert stale.context["pin"] == row.pin
+        assert not any(r.get("token") for r in stale.context["routes"])
+        saved.refresh_from_db()
+        assert saved.fingerprint == original_fingerprint
         state.refresh_from_db()
         assert state.status == "queued" and state.generation > 1
         with patch(
@@ -331,9 +336,16 @@ def test_worker_publication_pin_save_and_stale_inputs(
         state.refresh_from_db()
         refresh_resource.now(key, state.generation)
         assert published(manager).pk != base.pk
-        assert client.get(
-            url, {"move": "keep", "out": 1, "chip": "save-boost"}
-        ).context["pin_pending"]
+        refreshed = client.get(url, {"move": "keep", "out": 1, "chip": "save-boost"})
+        assert refreshed.context["pin_pending"]
+        pin_search = WindowSearch.objects.get(pin=row.pin, complete=False)
+        deepen_window_search.now(pin_search.pk, published(manager).pk)
+        choice = client.get(url, row.pin).context["routes"][0]["token"]
+        updated = client.post(
+            reverse("rivals:decisions.window.save"), {"choice": choice}, follow=True
+        )
+        assert b"Transfer and chip plan saved" in updated.content
+        assert DecisionRecord.objects.get().fingerprint != original_fingerprint
 
 
 @pytest.mark.parametrize(
@@ -350,6 +362,68 @@ def test_worker_publication_pin_save_and_stale_inputs(
 def test_invalid_pins(params):
     with pytest.raises(ValueError):
         read_pin(params, frame())
+
+
+def test_gameweek_outlook_follows_saved_free_hit_path(client, manager, api):
+    from django.utils import timezone
+    from rivals.services.decision_engine import DecisionEngine
+    from rivals.services.window_planner import freeze_window
+    from rivals.services.window_results import search_key
+
+    login(client, manager)
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        f = freeze_window(DecisionEngine(manager).load())
+        solver = WindowPlanner(f)
+        hold = solver.search(hold=True)[0]
+        baseline = solver.describe(hold, hold)
+        rows = [
+            {**r, "moves": [], "chip": "", "ids": f["ids"]} for r in baseline["rows"]
+        ]
+        rows[0].update(chip=FREE_HIT, ids=[16, *f["ids"][1:]])
+        rows[1].update(chip=BOOST)
+        rows[2].update(moves=[{"out": 8, "in": 18}])
+        route = solver.describe(solver.replay(rows), hold)
+        WindowSearch.objects.create(
+            user=manager,
+            team=manager.team,
+            fingerprint=search_key(f, {}),
+            deadline=f["deadline"],
+            prepared_at=timezone.now(),
+            complete=True,
+            frame=f,
+            result={"baseline": baseline, "paths": [dict(route, label="Test path")]},
+        )
+        token = client.get(reverse("rivals:decisions.window")).context["routes"][0][
+            "token"
+        ]
+        response = client.post(
+            reverse("rivals:decisions.window.save"), {"choice": token}
+        )
+        assert response.url == reverse("rivals:decisions")
+        squad = client.get(reverse("rivals:teams.show", args=[manager.team_id]))
+        assert squad.context["window_summary"]["first"] == route["rows"][0]
+        assert "Free Hit · Saved plan" in squad.content.decode()
+        assert b"?lineup=1#decision-workspace" in squad.content
+        linked = client.get(reverse("rivals:decisions"), {"lineup": "1"})
+        assert linked.context["route_weeks"][0]["chip_name"] == "Free Hit"
+        preview = client.get(reverse("rivals:decisions.preview"))
+        path_pitch, hold_pitch = preview.content.split(b'class="hold-pitch"')
+        assert b'id="outlook-route" name="outlook" checked' in path_pitch
+        assert "GW11 · Free Hit".encode() in path_pitch
+        assert "GW12 · Bench Boost".encode() in path_pitch
+        assert b"data-lineup-pitch-editor" not in path_pitch
+        assert b"data-lineup-pitch-editor" in hold_pitch
+        weeks = preview.context["route_weeks"]
+        assert len(weeks) == len(rows)
+        for week, row in zip(weeks, route["rows"], strict=True):
+            starters = [p for line in week["rows"] for p in line["players"]]
+            assert {p["id"] for p in starters} == set(row["xi"])
+            assert {p["id"] for p in week["bench"]} == set(row["ids"]) - set(row["xi"])
+            assert [p["id"] for p in starters if p["is_captain"]] == [row["captain"]]
+            assert week["points"] == round(row["points"] + row["hit"], 1)
+        WindowSearch.objects.update(complete=False)
+        before_refresh = client.get(reverse("rivals:decisions.preview"))
+        assert before_refresh.context["route_weeks"][0] == weeks[0]
 
 
 def test_replay_checks_every_free_hit_player_and_purchase_week():
@@ -373,16 +447,16 @@ def test_replay_checks_every_free_hit_player_and_purchase_week():
 
 
 def test_legacy_saved_plan_and_worker_update_use_same_deadlines(
-    manager, api, current_history
+    client, manager, api, current_history
 ):
     from rivals.services.window_results import compute_window, published
     from rivals.views.decision_views import activate_record
     from rivals.tasks import refresh_resource
     from django.core import signing
-    from django.test import RequestFactory
-    from rivals.views.window_views import window, save_window
     from rivals.models import TeamPlanningInput
 
+    login(client, manager)
+    url = reverse("rivals:decisions.window")
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
         decision = DecisionRecord.objects.create(
             user=manager,
@@ -418,21 +492,18 @@ def test_legacy_saved_plan_and_worker_update_use_same_deadlines(
             snapshot={"window": archived},
         )
         activate_record(previous)
-        request = RequestFactory().get("/decisions/window/")
-        request.user = manager
-        response = window(request)
+        response = client.get(url)
         assert response.status_code == 200 and b"Your saved plan" in response.content
         assert b"Former player" in response.content
         activate_record(decision)
         api.fetch_bootstrap_static.return_value["elements"][17]["removed"] = True
         compute_window(manager.pk, lambda: None)
         assert "saved" not in published(manager).result
-        request = RequestFactory().get("/decisions/window/", {"chip": "fake"})
-        request.user = manager
-        assert b"Choose a listed" in window(request).content
-        request = RequestFactory().get("/decisions/window/")
-        request.user = manager
-        assert b"no longer fits" in window(request).content
+        assert b"Choose a listed" in client.get(url, {"chip": "fake"}).content
+        assert b"no longer fits" in client.get(url).content
+        preview = client.get(reverse("rivals:decisions.preview"))
+        assert b"no longer fits" in preview.content
+        assert preview.context["route_weeks"][0]["gameweek"] == 11
         for token in [
             signing.dumps([manager.pk + 1, base.pk, "0"], salt="window-plan"),
             signing.dumps(
@@ -440,9 +511,11 @@ def test_legacy_saved_plan_and_worker_update_use_same_deadlines(
             ),
             "bad",
         ]:
-            req = RequestFactory().post("/decisions/window/save/", {"choice": token})
-            req.user = manager
-            assert save_window(req).status_code == 400
+            response = client.post(
+                reverse("rivals:decisions.window.save"), {"choice": token}, follow=True
+            )
+            assert response.redirect_chain == [(reverse("rivals:decisions"), 302)]
+            assert b'class="app-notice app-notice-error"' in response.content
         assert compute_window(manager.pk + 100, lambda: None) == {}
 
 
@@ -908,6 +981,10 @@ def test_worker_carries_legacy_window_into_next_deadline(
     )
     activate_record(record)
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        preview = client.get(reverse("rivals:decisions.preview"))
+        opening = preview.context["route_weeks"][0]
+        assert opening["gameweek"] == 11
+        assert opening["net_points"] == round(route["rows"][1]["points"], 1)
         compute_window(manager.pk, lambda: None)
         result = published(manager).result
         assert result["saved_id"] == record.pk
@@ -919,6 +996,11 @@ def test_worker_carries_legacy_window_into_next_deadline(
             r for r in response.context["routes"] if r["label"] == "Your saved plan"
         )
         assert saved["extended_after"] == 15
+        outlook = client.get(reverse("rivals:decisions.preview")).context["route_weeks"]
+        assert [week["gameweek"] for week in outlook] == list(range(11, 17))
+        assert [week["net_points"] for week in outlook] == [
+            round(row["points"], 1) for row in rows
+        ]
         # A separate single-deadline choice can temporarily be active.
         legacy = DecisionRecord.objects.create(
             user=manager,
@@ -931,12 +1013,12 @@ def test_worker_carries_legacy_window_into_next_deadline(
         activate_record(legacy)
         response = client.get(reverse("rivals:decisions.window"))
         assert response.context["has_window_plan"]
-        assert (
-            client.post(
-                reverse("rivals:decisions.window.save"), {"choice": saved["token"]}
-            ).status_code
-            == 400
+        rejected = client.post(
+            reverse("rivals:decisions.window.save"),
+            {"choice": saved["token"]},
+            follow=True,
         )
+        assert b"The search updated" in rejected.content
         choice = response.context["routes"][0]["token"]
         assert (
             client.post(

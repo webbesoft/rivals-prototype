@@ -1,7 +1,7 @@
 <c-layouts.base title="Transfer planner - RivalSpy">
 {% load static %}
 <div class="rv-wrap rv-planner" data-remote-panel data-loading-message="Loading your squad forecast…" data-error-message="We couldn't load your plan. Please try again." data-timeout-message="Loading your forecast took too long. Reload this page to try again.">
-  {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
+  {% include "partials/account_messages.html" %}
   <header class="rv-page-heading"><div><p class="rv-eyebrow">Transfer planner</p><h1>Your next move.</h1></div><nav class="rv-page-actions"><a class="app-secondary-button" href="{% url 'rivals:decisions.journal' %}">Saved plans</a></nav></header>
   <p data-panel-status role="status" hidden class="my-4 text-sm"></p>
   {% if show_window %}{% include "partials/window_planner.html" %}{% endif %}

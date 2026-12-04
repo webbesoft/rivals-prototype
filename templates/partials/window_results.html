@@ -35,7 +35,7 @@
             <tbody>{% for player in route.trail %}<tr><th scope="row">{{ player.name }}</th>{% for cell in player.weeks %}<td>{{ cell.fixtures }}<small>{{ cell.score|floatformat:1 }} · {{ cell.role }}</small></td>{% endfor %}</tr>{% endfor %}</tbody>
           </table></div>
         </details>{% endif %}
-        {% if route.token %}<form class="window-path-footer" method="post" action="{% url 'rivals:decisions.window.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ route.token }}"><button class="app-secondary-button">{% if has_window_plan %}Update saved path{% else %}Save this path{% endif %}</button></form>{% endif %}
+        {% if route.token %}<form class="window-path-footer" method="post" action="{% url 'rivals:decisions.window.save' %}{% if query %}?{{ query }}{% endif %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ route.token }}"><button class="app-secondary-button">{% if has_window_plan %}Update saved path{% else %}Save this path{% endif %}</button></form>{% endif %}
       </article>
     {% endfor %}
     <div class="window-reference">

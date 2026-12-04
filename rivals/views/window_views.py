@@ -3,8 +3,8 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import signing
-from django.http import HttpResponseBadRequest
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
@@ -13,14 +13,15 @@ from rivals.models import WindowSearch, SyncState
 from rivals.services.decision_engine import DecisionEngine, DecisionUnavailable, digest
 from rivals.services.window_planner import BOOST, FREE_HIT, freeze_window
 from rivals.services.window_results import (
+    current_publications,
     published,
     queue_window,
     request_pin,
+    saved_route,
     search_key,
     window_overview,
 )
 from rivals.services.saved_window import (
-    overlapping_window,
     save_path,
     selected_decision,
 )
@@ -113,6 +114,10 @@ def window_context(request):
     if not base:
         return {"waiting": True, "retrying": status == "error"}
     frame = base.frame
+    stale = request.session.get("stale_window") == [
+        base.pk,
+        base.prepared_at.isoformat(),
+    ]
     pin_error = ""
     try:
         pin = read_pin(request.GET, frame)
@@ -126,9 +131,10 @@ def window_context(request):
         shown = named_route(route, frame, pin.get("in") or pin.get("out"))
         if label:
             shown["label"] = label
-        shown["token"] = signing.dumps(
-            [user.pk, record.pk, digest(route)], salt="window-plan"
-        )
+        if not stale:
+            shown["token"] = signing.dumps(
+                [user.pk, record.pk, digest(route)], salt="window-plan"
+            )
         routes.append(shown)
 
     if pin:
@@ -141,30 +147,17 @@ def window_context(request):
     active = selected_decision(user, frame["season"], frame["weeks"][0])
     warning = ""
     if active:
-        if (
-            base.result.get("saved_id") == active.pk
-            and base.result.get("saved_fingerprint") == active.fingerprint
-        ):
-            if base.result.get("saved"):
-                add(base, base.result["saved"], "Your saved plan")
-                if not active.snapshot.get("window"):
-                    routes[-1].pop("token")
-                else:
-                    last_week = active.snapshot["window"]["rows"][-1]["gameweek"]
-                    if last_week < frame["weeks"][-1]:
-                        routes[-1]["extended_after"] = last_week
+        saved, current, warning = saved_route(base, active)
+        if saved and current:
+            add(base, saved, "Your saved plan")
+            if not active.snapshot.get("window"):
+                routes[-1].pop("token", None)
             else:
-                warning = (
-                    "Your saved plan no longer fits the current squad, chips or budget."
-                )
-        else:
-            saved = active.snapshot.get("window")
-            if saved and saved["rows"][0]["gameweek"] == frame["weeks"][0]:
-                # The snapshot has move names and scores from its own deadline.
-                # Current player forecasts may have changed or disappeared.
-                routes.append({**saved, "label": "Your saved plan · at save time"})
-            else:
-                warning = "Your saved transfers will appear when the plan updates."
+                last_week = active.snapshot["window"]["rows"][-1]["gameweek"]
+                if last_week < frame["weeks"][-1]:
+                    routes[-1]["extended_after"] = last_week
+        elif saved:
+            routes.append({**saved, "label": "Your saved plan · at save time"})
     baseline = base.result["baseline"]
     latest = [r for r in routes if r["label"] != "Your saved plan · at save time"]
     for route in latest:
@@ -180,7 +173,9 @@ def window_context(request):
             active
             and (
                 active.snapshot.get("window")
-                or overlapping_window(user, frame["season"], frame["weeks"][0])
+                or selected_decision(
+                    user, frame["season"], frame["weeks"][0], window_only=True
+                )
             )
         ),
         "baseline": baseline,
@@ -213,14 +208,17 @@ def window_context(request):
 @require_GET
 @never_cache
 def overview(request):
+    surface = request.GET.get("surface", "dashboard")
     return render(
         request,
         "partials/window_overview.html",
         {
             "window_summary": (
-                window_overview(request.user) if request.user.team_id else None
+                window_overview(request.user, squad=surface == "squad")
+                if request.user.team_id
+                else None
             ),
-            "surface": request.GET.get("surface", "dashboard"),
+            "surface": surface,
         },
     )
 
@@ -241,6 +239,7 @@ def window(request):
 @login_required
 @require_POST
 def save_window(request):
+    pin = {}
     try:
         uid, key, route_hash = signing.loads(
             request.POST.get("choice", ""), salt="window-plan", max_age=3600
@@ -250,12 +249,26 @@ def save_window(request):
         row = WindowSearch.objects.get(
             pk=key, user=request.user, team=request.user.team
         )
+        pin = row.pin
         engine = DecisionEngine(request.user).load()
         frame = freeze_window(engine)
         if search_key(frame, row.pin) != row.fingerprint:
-            queue_window(request.user.pk, request.user.team_id, force=True)
+            base = (
+                current_publications(request.user)
+                .only("fingerprint", "prepared_at")
+                .first()
+            )
+            if not base or base.fingerprint != search_key(frame, {}):
+                if base:
+                    request.session["stale_window"] = [
+                        base.pk,
+                        base.prepared_at.isoformat(),
+                    ]
+                queue_window(
+                    request.user.pk, request.user.team_id, engine.context, force=True
+                )
             raise ValueError(
-                "Your forecast changed. Compare the latest paths before saving."
+                "Your forecast changed. Review the refreshed paths before saving."
             )
         route = next((r for r in row.result["paths"] if digest(r) == route_hash), None)
         if (
@@ -289,8 +302,12 @@ def save_window(request):
         DecisionUnavailable,
         ValueError,
     ) as error:
-        return HttpResponseBadRequest(
-            str(error)
-            if isinstance(error, ValueError)
-            else "Review your latest plan before saving."
+        messages.error(
+            request,
+            (
+                str(error)
+                if isinstance(error, ValueError)
+                else "Review your latest plan before saving."
+            ),
         )
+        return redirect(reverse("rivals:decisions", query=request.GET or pin))

@@ -54,7 +54,9 @@ def team_show(request, team_id=None, section="squad"):
     section_context = {}
     if section == "squad":
         if request.user.team_id == team.pk:
-            section_context["window_summary"] = window_overview(request.user)
+            section_context["window_summary"] = window_overview(
+                request.user, squad=True
+            )
         try:
             section_context["squad_selection"] = SquadHistoryService(team).selection(
                 request.GET.get("season"),

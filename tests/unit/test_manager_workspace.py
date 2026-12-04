@@ -54,6 +54,26 @@ def test_preview_save_roll_and_reselect(client, manager, api):
         )
         assert confirm.url == reverse("rivals:decisions")
         saved = TeamPlanningInput.objects.get().active_decision
+        SyncState.objects.update_or_create(
+            key="context",
+            defaults={
+                "kind": "context",
+                "payload": {
+                    "events": api.fetch_bootstrap_static.return_value["events"]
+                },
+            },
+        )
+        overview = client.get(
+            reverse("rivals:decisions.overview"), {"surface": "squad"}
+        )
+        assert overview.context["window_summary"]["first"][
+            "captain_name"
+        ] == engine.name(route["lineups"][0]["captain"])
+        assert (
+            overview.context["window_summary"]["first"]["points"]
+            == route["immediate"]["points"]
+        )
+        assert b"Saved plan" in overview.content
         assert (
             client.get(reverse("rivals:decisions.preview")).context["outlook_route"][
                 "key"
@@ -78,10 +98,42 @@ def test_preview_save_roll_and_reselect(client, manager, api):
             ]
             == "hold"
         )
+        held = client.get(reverse("rivals:decisions.preview")).context["route_weeks"][0]
+        held_ids = [p["id"] for row in held["rows"] for p in row["players"]]
+        assert set(held_ids) | {p["id"] for p in held["bench"]} == set(engine.public_ids)
         assert saved is not None
         client.post(reverse("rivals:decisions.select", args=[saved.pk]))
         assert TeamPlanningInput.objects.get().active_decision_id == saved.pk
+        reopened = client.get(reverse("rivals:decisions.preview"))
+        assert reopened.context["outlook_route"]["ids"] == route["ids"]
         assert DecisionRecord.objects.count() == 2
+
+
+def test_saved_deferred_move_applies_at_its_deadline(client, manager, api):
+    from rivals.services.saved_window import activate_record, selected_decision
+
+    login(client, manager)
+    record = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=10,
+        fingerprint="transfer-for-gw11",
+        snapshot={"chosen": {"deferred_week": 11, "moves": [{"out": 8, "in": 18}]}},
+    )
+    activate_record(record)
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        preview = client.get(reverse("rivals:decisions.preview"))
+        first = preview.context["route_weeks"][0]
+        players = [p["id"] for row in first["rows"] for p in row["players"]] + [
+            p["id"] for p in first["bench"]
+        ]
+        assert first["gameweek"] == 11 and 18 in players and 8 not in players
+        assert client.post(
+            reverse("rivals:decisions.select", args=[record.pk])
+        ).url == reverse("rivals:decisions")
+    assert TeamPlanningInput.objects.get(gameweek=11).active_decision_id == record.pk
+    assert selected_decision(manager, record.season, 12) is None
 
 
 def test_target_and_weekly_review(client, manager, api):
@@ -260,6 +312,14 @@ def test_saved_route_keeps_captain_and_bench_and_expires_on_squad_change(
         )
         reload = client.get(reverse("rivals:decisions.summary"))
         assert "no longer fits" in reload.content.decode()
+        reopened = client.get(reverse("rivals:decisions.preview"))
+        pitch = reopened.context["route_weeks"][0]
+        assert {p["id"] for row in pitch["rows"] for p in row["players"]} == set(
+            option["lineups"][0]["xi"]
+        )
+        assert {p["id"] for p in pitch["bench"]} == set(option["ids"]) - set(
+            option["lineups"][0]["xi"]
+        )
         assert DecisionRecord.objects.get().snapshot["chosen"]["key"] == option["key"]
 
 
