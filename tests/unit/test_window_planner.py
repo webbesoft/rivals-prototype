@@ -6,6 +6,7 @@ from django.urls import reverse
 
 from rivals.models import DecisionRecord, WindowSearch
 from rivals.services.window_planner import WindowPlanner, BOOST, FREE_HIT
+from rivals.services.window_results import compute_paths
 from rivals.tasks import deepen_window_search
 from rivals.views.window_views import read_pin
 from tests.unit.test_decision_engine import manager, api, isolated
@@ -162,6 +163,138 @@ def test_fh_restore_sale_basis_expiry_and_unaffordable_players():
             "paths"
         ][0]["rows"]
     )
+
+
+def test_free_hit_varies_by_team_and_repeats_across_publications_and_pins():
+    f = frame((14,))
+    f.update(season="2026/27", chips=[[FREE_HIT, 14, 14]])
+    for p in f["players"].values():
+        p["scores"] = [1]
+    # Both new players start. Several equally good pairs can make way for them.
+    f["players"]["16"]["scores"] = [10]
+    f["players"]["17"]["scores"] = [10]
+    picks = set()
+    for team_id in range(8):
+        f["fpl_team_id"] = str(team_id + 1)
+        report = compute_paths(f, {})
+        leader = report["paths"][0]["rows"][0]
+        pick = report["personal"]["rows"][0]
+        assert pick["chip"] == leader["chip"] == FREE_HIT
+        assert len(set(leader["xi"]) - set(pick["xi"])) == 2
+        assert pick["points"] == leader["points"]
+        assert report["timings"][0]["total"] == report["paths"][0]["total"]
+        pinned = compute_paths(f, {"week": 14, "chip": FREE_HIT})
+        assert pinned["personal"] == report["personal"]
+        picks.add(frozenset(pick["xi"]))
+    assert len(picks) > 1
+
+
+def test_refined_free_hit_leader_sets_hold_and_chip_date_scores():
+    f = frame((14,))
+    f.update(season="2026/27", fpl_team_id="101", chips=[[FREE_HIT, 14, 14]], ft=0)
+    for p in f["players"].values():
+        p["scores"] = [1]
+    f["players"]["17"]["scores"] = [10]
+    f["players"]["16"]["scores"] = [2.25]
+    # Model a bounded first pass which found the defender and missed the midfielder.
+    shortlist = [tuple(sorted(set(f["ids"]) - {3} | {17}))]
+    with patch.object(WindowPlanner, "free_hit_candidates", return_value=shortlist):
+        report = compute_paths(f, {})
+    best = report["paths"][0]
+    assert {16, 17}.issubset(best["rows"][0]["xi"])
+    assert best["total"] == report["baseline"]["total"] == report["timings"][0]["total"]
+    assert best["gain"] == report["timings"][0]["gap"] == 0
+
+
+def test_free_hits_across_chip_windows_each_get_their_own_squad():
+    f = frame((19, 20, 21))
+    f.update(
+        season="2026/27",
+        fpl_team_id="101",
+        chips=[[FREE_HIT, 19, 19], [FREE_HIT, 21, 21]],
+    )
+    for player in f["players"].values():
+        player["scores"] = [1, 1, 1]
+    planner = WindowPlanner(f)
+    hold = planner.search(hold=True)[0]
+    rows = [
+        {
+            "gameweek": w,
+            "moves": [],
+            "chip": FREE_HIT if w != 20 else "",
+            "ids": f["ids"],
+        }
+        for w in f["weeks"]
+    ]
+    original = planner.describe(planner.replay(rows), hold)
+    best, personal, _ = planner.free_hit_routes(original, planner.describe(hold, hold))
+    for i in (0, 2):
+        assert len(set(best["rows"][i]["xi"]) - set(personal["rows"][i]["xi"])) == 2
+    assert best["rows"][1] == personal["rows"][1] == original["rows"][1]
+    assert planner.replay(personal["rows"]).total == best["total"]
+
+
+@pytest.mark.parametrize(
+    "score, leader, personal",
+    [(10, 1, 16), (9.5, 1, 16), (9.49999, 1, 1), (10.4, 16, 1), (11, 16, 16)],
+)
+def test_free_hit_choices_use_best_found_and_unrounded_margin(score, leader, personal):
+    f = frame((14,))
+    f.update(season="2026/27", fpl_team_id="101")
+    del f["players"]["17"]
+    for p in f["players"].values():
+        p["scores"] = [1]
+    f["players"]["1"]["scores"] = [10]
+    f["players"]["8"]["scores"] = [20]  # Keep the armband on a midfielder.
+    f["players"]["16"].update(pos=1, scores=[score])
+    planner = WindowPlanner(f)
+    best, pick = planner.free_hit_choices(planner.root, 0, planner.root.squad)
+    for squad, keeper in ((best, leader), (pick, personal)):
+        xi, captain, *_ = planner.line(squad, 0)
+        assert keeper in xi and captain == 8
+    if leader == personal:
+        result = compute_paths(f, {"week": 14, "chip": FREE_HIT})
+        assert "personal" not in result
+
+
+def test_future_free_hit_uses_that_weeks_sale_prices_budget_and_club_limit():
+    f = frame((13, 14, 15))
+    f.update(season="2026/27", fpl_team_id="101", chips=[[FREE_HIT, 14, 14]])
+    for p in f["players"].values():
+        p["scores"] = [1, 1, 1]
+    f["players"]["1"].update(price=60, scores=[1, 25, 1])
+    f["sales"]["1"] = 45
+    for pid, points in ((16, 10), (17, 9.8), (18, 30), (19, 30)):
+        f["players"][str(pid)] = {
+            **f["players"]["1"],
+            "price": 45,
+            "club": pid,
+            "scores": [1, points, 1],
+        }
+    f["players"]["18"]["buy"] = False
+    for pid in (3, 4, 5, 19):
+        f["players"][str(pid)]["club"] = 90
+    f["players"]["8"]["scores"][1] = 40
+    planner = WindowPlanner(f)
+    hold = planner.search(hold=True)[0]
+    rows = [
+        {"gameweek": 13, "moves": [{"out": 1, "in": 16}], "chip": ""},
+        {"gameweek": 14, "moves": [], "chip": FREE_HIT, "ids": [*range(2, 16), 16]},
+        {"gameweek": 15, "moves": [], "chip": ""},
+    ]
+    route = planner.describe(planner.replay(rows), hold)
+    highest, personal, _ = planner.free_hit_routes(route, planner.describe(hold, hold))
+    assert 16 in highest["rows"][1]["xi"] and 17 in personal["rows"][1]["xi"]
+    for candidate in (highest, personal):
+        first, chip, last = candidate["rows"]
+        assert not {1, 18, 19}.intersection(chip["ids"])
+        assert chip["bank"] == first["bank"] == 0
+        assert chip["free_next"] == first["free_next"] and chip["hit"] == 0
+        assert last["ids"] == first["ids"] and 16 in last["ids"]
+        assert planner.replay(candidate["rows"]).total == candidate["total"]
+    assert highest["rows"][1]["chip_gain"] - personal["rows"][1][
+        "chip_gain"
+    ] == pytest.approx(0.2)
 
 
 def test_price_repurchase_and_frozen_weekly_squad_validity():
@@ -364,25 +497,41 @@ def test_invalid_pins(params):
         read_pin(params, frame())
 
 
-def test_gameweek_outlook_follows_saved_free_hit_path(client, manager, api):
+@pytest.mark.parametrize("select_personal", [True, False])
+def test_gameweek_outlook_follows_saved_free_hit_path(
+    client, manager, api, current_history, select_personal
+):
     from django.utils import timezone
+    from rivals.models import TeamPlanningInput
     from rivals.services.decision_engine import DecisionEngine
     from rivals.services.window_planner import freeze_window
     from rivals.services.window_results import search_key
 
+    TeamPlanningInput.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=11,
+        selling_prices={str(p): 50 for p in range(1, 16)},
+    )
     login(client, manager)
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
         f = freeze_window(DecisionEngine(manager).load())
+        assert f["fpl_team_id"] == manager.team.fpl_team_id
         solver = WindowPlanner(f)
         hold = solver.search(hold=True)[0]
         baseline = solver.describe(hold, hold)
         rows = [
-            {**r, "moves": [], "chip": "", "ids": f["ids"]} for r in baseline["rows"]
+            {"gameweek": w, "moves": [], "chip": "", "ids": f["ids"]}
+            for w in f["weeks"]
         ]
         rows[0].update(chip=FREE_HIT, ids=[16, *f["ids"][1:]])
         rows[1].update(chip=BOOST)
         rows[2].update(moves=[{"out": 8, "in": 18}])
-        route = solver.describe(solver.replay(rows), hold)
+        original = solver.describe(solver.replay(rows), hold)
+        highest, personal, baseline = solver.free_hit_routes(original, baseline)
+        assert highest["total"] > original["total"]
+        route = personal if select_personal else highest
         WindowSearch.objects.create(
             user=manager,
             team=manager.team,
@@ -391,11 +540,31 @@ def test_gameweek_outlook_follows_saved_free_hit_path(client, manager, api):
             prepared_at=timezone.now(),
             complete=True,
             frame=f,
-            result={"baseline": baseline, "paths": [dict(route, label="Test path")]},
+            result={
+                "baseline": baseline,
+                "paths": [dict(highest, label="Highest projected points")],
+                "personal": dict(personal, label="Your Free Hit squad"),
+            },
         )
-        token = client.get(reverse("rivals:decisions.window")).context["routes"][0][
-            "token"
+        displayed = client.get(reverse("rivals:decisions.window"))
+        options = displayed.context["routes"]
+        assert [r["label"] for r in options] == [
+            "Your Free Hit squad",
+            "Highest projected points",
         ]
+        comparison = options[0]["free_hit_comparisons"][0]
+        assert comparison["starters"] and comparison["replaced"]
+        assert comparison["points"] == personal["rows"][0]["points"]
+        assert comparison["best"] == highest["rows"][0]["points"]
+        assert comparison["starters"][0].encode() in displayed.content
+        overview = client.get(reverse("rivals:decisions.overview"))
+        assert comparison["starters"][0].encode() in overview.content
+        summary = overview.context["window_summary"]
+        assert (
+            summary["first"] == personal["rows"][0]
+            and summary["gain"] == personal["gain"]
+        )
+        token = options[0 if select_personal else 1]["token"]
         response = client.post(
             reverse("rivals:decisions.window.save"), {"choice": token}
         )
@@ -424,6 +593,25 @@ def test_gameweek_outlook_follows_saved_free_hit_path(client, manager, api):
         WindowSearch.objects.update(complete=False)
         before_refresh = client.get(reverse("rivals:decisions.preview"))
         assert before_refresh.context["route_weeks"][0] == weeks[0]
+        from rivals.services.decision_review_service import review_decisions
+
+        next(
+            e
+            for e in api.fetch_bootstrap_static.return_value["events"]
+            if e["id"] == 11
+        ).update(finished=True, data_checked=True)
+        api.fetch_gameweek_live.return_value = {
+            "elements": [
+                {"id": int(p), "stats": {"total_points": int(p)}} for p in f["players"]
+            ]
+        }
+        assert review_decisions(api) == 1
+        saved = DecisionRecord.objects.get()
+        chosen = route["rows"][0]
+        assert (
+            saved.outcomes["weeks"]["11"]["plan"]
+            == sum(chosen["xi"]) + chosen["captain"]
+        )
 
 
 def test_replay_checks_every_free_hit_player_and_purchase_week():
@@ -431,6 +619,15 @@ def test_replay_checks_every_free_hit_player_and_purchase_week():
     planner = WindowPlanner(f)
     row = planner.report({"week": 19, "chip": FREE_HIT})["paths"][0]["rows"][0]
     assert planner.replay([row])
+    bench = next(p for p in row["ids"] if p not in row["xi"])
+    f["players"][str(bench)]["scores"] = [100]
+    updated = WindowPlanner(f)
+    rerun = updated.replay([row]).rows[0]
+    assert bench in updated.line(tuple(row["ids"]), 0)[0]
+    assert list(rerun.xi) == row["xi"] and rerun.captain == row["captain"]
+    assert rerun.points == row["points"]
+    assert not updated.replay([{**row, "captain": bench}])
+    assert not updated.replay([{**row, "xi": row["xi"][:-1]}])
     assert not planner.replay([])
     assert not planner.replay([{**row, "ids": [-1, *row["ids"][1:]]}])
     assert not planner.replay([{**row, "ids": row["ids"][1:]}])
@@ -710,7 +907,7 @@ def test_publication_waits_for_rollover_history_then_restores_permanent_inputs(
         assert not frozen["lineup"]
 
 
-def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager):
+def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager, client):
     from datetime import timedelta
     from background_task.models import Task
     from django.utils import timezone
@@ -718,6 +915,7 @@ def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager):
 
     now = timezone.now()
     f = frame((18,))
+    f.update(fpl_team_id=manager.team.fpl_team_id, season="2026/27")
     base = WindowSearch.objects.create(
         user=manager,
         team=manager.team,
@@ -726,6 +924,7 @@ def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager):
         deadline=now + timedelta(days=1),
         complete=True,
         prepared_at=now,
+        result=compute_paths(f, {}),
     )
     pin = {"week": 18, "chip": BOOST}
     row = request_pin(base, pin)
@@ -748,6 +947,21 @@ def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager):
     deepen_window_search.now(row.pk, base.pk)
     row.refresh_from_db()
     assert row.complete and row.result["paths"][0]["rows"][0]["chip"] == BOOST
+    login(client, manager)
+    params = {"week": 18, "chip": FREE_HIT}
+    pin = read_pin(params, f)
+    pinned = request_pin(base, pin)
+    deepen_window_search.now(pinned.pk, base.pk)
+    pinned.refresh_from_db()
+    WindowSearch.objects.filter(pk=base.pk).update(
+        prepared_at=now + timedelta(seconds=1)
+    )
+    response = client.get(reverse("rivals:decisions.window"), params)
+    choices = response.context["routes"]
+    assert choices[0]["label"] == "Your Free Hit squad"
+    assert choices[0]["rows"][0]["ids"] == pinned.result["personal"]["rows"][0]["ids"]
+    assert choices[1]["label"] == "Highest projected points with pins"
+    assert choices[0]["token"] != choices[1]["token"]
 
 
 def test_edit_between_publication_and_success_requests_refresh(
@@ -805,8 +1019,13 @@ def test_saved_window_revises_one_journal_entry_and_can_resume_an_older_path(
         paths = []
         for chip in (BOOST, FREE_HIT):
             rows = [
-                {**r, "chip": chip if i == 0 else "", "ids": f["ids"]}
-                for i, r in enumerate(baseline["rows"])
+                {
+                    "gameweek": w,
+                    "moves": [],
+                    "chip": chip if i == 0 else "",
+                    "ids": f["ids"],
+                }
+                for i, w in enumerate(f["weeks"])
             ]
             paths.append(solver.describe(solver.replay(rows), hold))
         row = WindowSearch.objects.create(

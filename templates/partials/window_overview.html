@@ -9,6 +9,12 @@
         <p class="plan-overview-action">{% include "partials/window_action.html" with first=window_summary.first only %}</p>
         <p class="plan-overview-note"><strong>{{ window_summary.gain|stringformat:"+.1f" }} pts</strong> over GW{{ window_summary.weeks.0 }}–{{ window_summary.weeks|last }} versus keeping your squad with optimised chips</p>
       {% endif %}
+      {% if window_summary.first.temporary_xi %}
+        <details class="window-scoring"><summary>Free Hit squad</summary>
+          <p>XI · {{ window_summary.first.temporary_xi|join:", " }}</p>
+          <p>Bench · {{ window_summary.first.bench_names|join:", " }}</p>
+        </details>
+      {% endif %}
     {% else %}
       <p class="plan-overview-note" role="status">{% if window_summary.saved %}Open the planner to see your saved squad outlook.{% else %}Awaiting the next published forecast.{% endif %}</p>
     {% endif %}

@@ -6,13 +6,14 @@ from functools import lru_cache
 from itertools import combinations, product
 from math import prod, comb, sqrt
 
-from .decision_engine import FORMATIONS, SQUAD_SHAPE, transfer_hit
+from .decision_engine import FORMATIONS, SQUAD_SHAPE, digest, transfer_hit
 from .planned_lineup import replace_lineup
 
 BOOST = "bboost"
 FREE_HIT = "freehit"
 CHIP_NAMES = {BOOST: "Bench Boost", FREE_HIT: "Free Hit", "": ""}
-VERSION = 2
+FREE_HIT_MARGIN = 0.5
+VERSION = 3
 
 
 def freeze_window(engine):
@@ -59,6 +60,7 @@ def freeze_window(engine):
     return {
         "version": VERSION,
         "season": engine.context["season"],
+        "fpl_team_id": engine.team.fpl_team_id,
         "weeks": engine.weeks,
         "deadline": engine.context["next_deadline"].isoformat(),
         "model": engine.model_info()["player_model"],
@@ -172,10 +174,14 @@ class WindowPlanner:
             sum(score[p] for p in squad if p not in xi),
         )
 
-    def free_hit_candidates(self, i, retained):
+    def free_hit_pool(self, retained):
         by_pos = {k: ids.copy() for k, ids in self.by_pos.items()}
         for pid in retained:
             by_pos[self.players[pid]["pos"]].append(pid)
+        return by_pos
+
+    def free_hit_candidates(self, i, retained):
+        by_pos = self.free_hit_pool(retained)
         sizes = [comb(len(by_pos[k]), n) for k, n in SQUAD_SHAPE.items()]
         if prod(sizes) <= 3500:
             pools = [combinations(by_pos[k], n) for k, n in SQUAD_SHAPE.items()]
@@ -237,20 +243,103 @@ class WindowPlanner:
             and max(Counter(self.players[p]["club"] for p in ids).values()) <= 3
         )
 
-    def _free_hit(self, squad, discounts, bank, i):
-        def cost(pid):
-            return self.sale[pid] if pid in discounts else self.price[pid]
+    def free_hit_budget(self, squad, discounts, bank):
+        prices = self.price
+        if discounts:
+            prices = prices | {p: self.sale[p] for p in discounts}
+        return prices, bank + sum(prices[p] for p in squad)
 
-        budget = bank + sum(cost(p) for p in squad)
+    def _free_hit(self, squad, discounts, bank, i):
+        prices, budget = self.free_hit_budget(squad, discounts, bank)
         best = squad if bank >= 0 and self.legal_temporary_squad(squad) else None
         best_score = self.line(best, i)[2] if best else float("-inf")
         retained = tuple(p for p in squad if not self.players[p]["buy"])
         for ids in self.fh_candidates(i, retained):
-            if sum(cost(p) for p in ids) <= budget:
+            if sum(prices[p] for p in ids) <= budget:
                 score = self.line(ids, i)[2]
                 if score > best_score:
                     best, best_score = ids, score
         return best
+
+    def free_hit_choices(self, path, i, original):
+        """Refine the chosen week's temporary squad and draw a close scoring XI."""
+        prices, budget = self.free_hit_budget(path.squad, path.discounts, path.bank)
+        pool = self.free_hit_pool(p for p in path.squad if not self.players[p]["buy"])
+        for ids in pool.values():
+            ids.sort()
+        starters, _, score, _ = self.line(original, i)
+        original_xi = tuple(sorted(starters))
+        options = {original_xi: (score, original)}
+
+        def add_swaps(squad):
+            spare = budget - sum(prices[p] for p in squad)
+            clubs = Counter(self.players[p]["club"] for p in squad)
+            for old in squad:
+                player = self.players[old]
+                for new in pool[player["pos"]]:
+                    if new in squad or prices[new] > spare + prices[old]:
+                        continue
+                    club = self.players[new]["club"]
+                    if club != player["club"] and clubs[club] >= 3:
+                        continue
+                    ids = tuple(sorted(new if p == old else p for p in squad))
+                    xi, _, points, _ = self.line(ids, i)
+                    if points >= score - FREE_HIT_MARGIN:
+                        options.setdefault(tuple(sorted(xi)), (points, ids))
+
+        add_swaps(original)
+        first_best = max(points for points, _ in options.values())
+        seeds = sorted(
+            (
+                option
+                for xi, option in options.items()
+                if xi != original_xi and option[0] >= first_best - FREE_HIT_MARGIN
+            ),
+            key=lambda option: (-option[0], option[1]),
+        )
+        # Bound the second pass once per selected chip week, outside the path search.
+        for _, ids in seeds[:8]:
+            add_swaps(ids)
+        best_xi = max(options, key=lambda xi: options[xi][0])
+        best_score, best = options[best_xi]
+        eligible = defaultdict(list)
+        best_starters = set(best_xi)
+        for xi, (points, _) in options.items():
+            if points >= best_score - FREE_HIT_MARGIN:
+                eligible[len(best_starters.difference(xi))].append(xi)
+        candidates = eligible[2] or eligible[1] or [best_xi]
+        seed = [self.frame["fpl_team_id"], self.frame["season"], self.weeks[i]]
+        personal_xi = max(candidates, key=lambda xi: digest([*seed, xi]))
+        return best, options[personal_xi][1]
+
+    def free_hit_routes(self, route, baseline):
+        highest = personal = self.root
+        hold_rows = baseline["rows"].copy()
+        for i, row in enumerate(route["rows"]):
+            chip = row["chip"]
+            moves = tuple((m["out"], m["in"]) for m in row["moves"])
+            best = pick = None
+            if chip == FREE_HIT:
+                original = tuple(sorted(row["ids"]))
+                best, pick = self.free_hit_choices(highest, i, original)
+                # Credit the hold benchmark too when it used the same temporary squad.
+                hold = hold_rows[i]
+                if (
+                    best != original
+                    and hold["chip"] == chip
+                    and hold["ids"] == row["ids"]
+                ):
+                    xi, captain, *_ = self.line(best, i)
+                    hold_rows[i] = {**hold, "ids": best, "xi": xi, "captain": captain}
+            pin = {"chip": chip or "none"}
+            highest = next(self.extend(highest, i, pin, False, moves, best))
+            personal = next(self.extend(personal, i, pin, False, moves, pick))
+        hold = self.replay(hold_rows) or self.replay(baseline["rows"])
+        return (
+            self.describe(highest, hold),
+            self.describe(personal, hold) if highest != personal else None,
+            self.describe(hold, hold),
+        )
 
     def actions(self, path, i, pin, hold):
         yield ()
@@ -350,7 +439,9 @@ class WindowPlanner:
                     continue
             yield chip, mask
 
-    def extend(self, path, i, pin, hold, forced=None, temporary=None):
+    def extend(
+        self, path, i, pin, hold, forced=None, temporary=None, saved_lineup=None
+    ):
         for moves in self.actions(path, i, pin, hold) if forced is None else (forced,):
             if pin.get("move") == "buy" and not any(
                 b == pin["in"] and (not pin.get("out") or a == pin["out"])
@@ -380,7 +471,14 @@ class WindowPlanner:
                     )
                     if ids is None:
                         continue
-                    starters, captain, points, _ = self.line(ids, i)
+                    if saved_lineup:
+                        starters, captain = saved_lineup
+                        points = (
+                            sum(self.scores[i][p] for p in starters)
+                            + self.scores[i][captain]
+                        )
+                    else:
+                        starters, captain, points, _ = self.line(ids, i)
                     ft = path.ft
                 row = Week(
                     moves,
@@ -555,6 +653,7 @@ class WindowPlanner:
             ):
                 return None
             temporary = None
+            saved_lineup = None
             if r["chip"] == FREE_HIT:
                 temporary = tuple(sorted(r["ids"]))
                 if any(
@@ -564,18 +663,37 @@ class WindowPlanner:
                 ):
                     return None
 
-                discounts = path.discounts
-
-                def cost(p):
-                    return self.sale[p] if p in discounts else self.price[p]
-
-                if sum(map(cost, temporary)) > path.bank + sum(map(cost, path.squad)):
+                prices, budget = self.free_hit_budget(
+                    path.squad, path.discounts, path.bank
+                )
+                if sum(prices[p] for p in temporary) > budget:
                     return None
                 if not self.legal_temporary_squad(temporary):
                     return None
+                if "xi" in r or "captain" in r:
+                    xi = r.get("xi")
+                    captain = r.get("captain")
+                    if (
+                        not isinstance(xi, (list, tuple))
+                        or len(xi) != 11
+                        or any(p not in temporary for p in xi)
+                        or len(set(xi)) != 11
+                        or captain not in xi
+                    ):
+                        return None
+                    positions = Counter(self.players[p]["pos"] for p in xi)
+                    if (positions[2], positions[3], positions[4]) not in FORMATIONS:
+                        return None
+                    saved_lineup = tuple(xi), captain
             path = next(
                 self.extend(
-                    path, i, {"chip": r["chip"] or "none"}, False, moves, temporary
+                    path,
+                    i,
+                    {"chip": r["chip"] or "none"},
+                    False,
+                    moves,
+                    temporary,
+                    saved_lineup,
                 ),
                 None,
             )

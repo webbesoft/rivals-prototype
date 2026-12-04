@@ -137,10 +137,44 @@ def window_context(request):
             )
         routes.append(shown)
 
+    pinned = bool(pin and row.complete and row.result["paths"])
+    recommendation = row if pinned else base
+    if personal := recommendation.result.get("personal"):
+        add(recommendation, personal)
+
+        def changed_starters(xi, other):
+            return [frame["players"][str(p)]["name"] for p in xi if p not in other]
+
+        comparisons = []
+        for chosen, best in zip(
+            personal["rows"], recommendation.result["paths"][0]["rows"], strict=True
+        ):
+            if chosen["chip"] != FREE_HIT or chosen["xi"] == best["xi"]:
+                continue
+            comparisons.append(
+                {
+                    "week": chosen["gameweek"],
+                    "starters": changed_starters(chosen["xi"], best["xi"]),
+                    "replaced": changed_starters(best["xi"], chosen["xi"]),
+                    "points": chosen["points"],
+                    "best": best["points"],
+                    "gap": best["points"] - chosen["points"],
+                }
+            )
+        routes[-1]["free_hit_comparisons"] = comparisons
     if pin:
-        if row.complete and row.result["paths"]:
-            add(row, row.result["paths"][0], "Your pinned decision")
-        add(base, base.result["paths"][0], "Best without pins")
+        if pinned:
+            label = (
+                "Highest projected points with pins"
+                if personal
+                else "Your pinned decision"
+            )
+            add(row, row.result["paths"][0], label)
+        if (
+            not pinned
+            or row.result["paths"][0]["rows"] != base.result["paths"][0]["rows"]
+        ):
+            add(base, base.result["paths"][0], "Best without pins")
     else:
         for route in base.result["paths"]:
             add(base, route)
@@ -270,7 +304,10 @@ def save_window(request):
             raise ValueError(
                 "Your forecast changed. Review the refreshed paths before saving."
             )
-        route = next((r for r in row.result["paths"] if digest(r) == route_hash), None)
+        choices = row.result["paths"]
+        if personal := row.result.get("personal"):
+            choices = [personal, *choices]
+        route = next((r for r in choices if digest(r) == route_hash), None)
         if (
             not route
             and (saved := row.result.get("saved"))

@@ -22,6 +22,11 @@
             <div><dt>Gain vs hold</dt><dd>{{ route.gain|stringformat:"+.1f" }}</dd></div>
           </dl>
         </header>
+        {% for fh in route.free_hit_comparisons %}
+          <p class="window-gap"><strong>GW{{ fh.week }} Free Hit</strong> · Start {{ fh.starters|join:", " }} in place of {{ fh.replaced|join:", " }}.
+            {% if fh.gap == 0 %}Both XIs project {{ fh.best|floatformat:2 }} points.{% else %}Your XI projects {{ fh.points|floatformat:2 }} points,
+              {% if fh.gap < 0.005 %}less than 0.01{% else %}{{ fh.gap|floatformat:2 }}{% endif %} points behind the leading XI ({{ fh.best|floatformat:2 }}).{% endif %}</p>
+        {% endfor %}
         {% if route.extended_after %}<p class="window-gap">The weeks after GW{{ route.extended_after }} extend your saved path.</p>{% endif %}
         {% if route.gap > 0 %}<p class="window-gap">{% if route.gap < 0.05 %}Less than 0.1{% else %}{{ route.gap|floatformat:1 }}{% endif %} pts behind the leading path</p>{% endif %}
         <details class="window-disclosure" {% if forloop.first %}open{% endif %}>

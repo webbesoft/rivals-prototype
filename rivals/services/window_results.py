@@ -6,7 +6,7 @@ from django.utils import timezone
 from rivals.models import WindowSearch, SyncState, TeamPlanningInput
 from .saved_window import saved_squad_rows, selected_decision
 from .decision_engine import DecisionEngine, digest
-from .window_planner import CHIP_NAMES, WindowPlanner
+from .window_planner import CHIP_NAMES, FREE_HIT, WindowPlanner
 
 
 def search_key(frame, pin):
@@ -62,7 +62,8 @@ def saved_route(publication, active):
 
 def window_overview(user, context=None, *, squad=False):
     """Read the opening decision without loading the forecast or alternative paths."""
-    from django.db.models import F
+    from django.db.models import F, FloatField
+    from django.db.models.functions import Coalesce
 
     saved_fields = (
         {
@@ -79,8 +80,12 @@ def window_overview(user, context=None, *, squad=False):
         .values(
             "prepared_at",
             weeks=F("frame__weeks"),
-            first=F("result__paths__0__rows__0"),
-            gain=F("result__paths__0__gain"),
+            first=Coalesce("result__personal__rows__0", "result__paths__0__rows__0"),
+            gain=Coalesce(
+                "result__personal__gain",
+                "result__paths__0__gain",
+                output_field=FloatField(),
+            ),
             **saved_fields,
         )
         .first()
@@ -245,6 +250,16 @@ def compute_paths(frame, pin):
                     }
                 )
     result = merge_results(*reports)
+    if frame.get("fpl_team_id") and result["paths"]:
+        leader = result["paths"][0]
+        if any(row["chip"] == FREE_HIT for row in leader["rows"]):
+            highest, personal, baseline = quick.free_hit_routes(
+                leader, result["baseline"]
+            )
+            reports.append({"paths": [highest], "baseline": baseline})
+            result = merge_results(*reports)
+            if personal:
+                result["personal"] = {**personal, "label": "Your Free Hit squad"}
     # Include stronger dates found in the deeper unrestricted search.
     for t in timings:
         for candidate in result["paths"]:
