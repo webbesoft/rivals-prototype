@@ -1,10 +1,10 @@
 <div data-window-results>
   {% if waiting %}
-    <p class="window-status" role="status">{% if retrying %}The worker will retry when the squad data are available.{% else %}Preparing your first plan in the background.{% endif %}</p>
+    <p class="window-status" role="status">{% if retrying %}Waiting for updated squad data.{% else %}Preparing your first plan.{% endif %}</p>
     <span hx-get="{% url 'rivals:decisions.window' %}" hx-trigger="load delay:20s" hx-target="#window-planner" hx-swap="outerHTML"></span>
   {% elif error %}<p class="window-status" role="status">{{ error }}</p>
   {% else %}
-    <p class="window-meta">GW{{ week }}–{{ end }} <span>·</span> {{ model }} <span>·</span> Calculated {{ prepared|date:"D j M H:i T" }}</p>
+    <p class="window-meta">GW{{ week }}–{{ end }} <span>·</span> Calculated {{ prepared|date:"D j M H:i T" }}</p>
     {% if pin_pending %}<p role="status" class="window-status">Calculating your pinned path. Your published plan is available below.</p>{% endif %}
     {% if no_match %}<p role="status" class="window-status">The search found no legal path for these pins. Try a different player, week or chip.</p>{% endif %}
     {% if pin_error %}<p role="alert" class="window-status">{{ pin_error }}</p>{% endif %}
@@ -47,6 +47,6 @@
       <details class="window-disclosure"><summary>Hold permanent squad <span>{{ baseline.total|floatformat:1 }} pts</span></summary>{% include "partials/window_weeks.html" with rows=baseline.rows %}</details>
     </div>
     <p class="window-meta">Gains include hits and compare against holding with optimised chips. Transfers use current prices. Bank refers to the permanent squad.</p>
-    {% if pending %}<span class="window-meta" hx-get="{% url 'rivals:decisions.window' %}?partial=1&amp;{{ query }}" hx-trigger="load delay:20s" hx-target="closest [data-window-results]" hx-swap="outerHTML" role="status">{% if retrying %}Refresh delayed. Showing the latest completed plan.{% else %}Background update pending.{% endif %}</span>{% endif %}
+    {% if pending %}<span class="window-meta" hx-get="{% url 'rivals:decisions.window' %}?partial=1&amp;{{ query }}" hx-trigger="load delay:20s" hx-target="closest [data-window-results]" hx-swap="outerHTML" role="status">{% if retrying %}Refresh delayed. Showing the latest completed plan.{% else %}Updating your plan…{% endif %}</span>{% endif %}
   {% endif %}
 </div>

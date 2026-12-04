@@ -49,7 +49,7 @@ def test_planner_cold_start_waits_for_the_worker():
     html = render_to_string(
         "pages/decisions.html", {"show_window": True, "waiting": True}
     )
-    assert "Preparing your first plan in the background" in html
+    assert "Preparing your first plan." in html
     assert "?results=1" not in html
 
 

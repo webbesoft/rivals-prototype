@@ -1,7 +1,6 @@
 <section class="app-panel planner-panel border border-gray-200 bg-white p-5 mb-6" aria-labelledby="{{ namespace }}planner-pitch-heading">
   <div class="planner-section-heading"><h2 id="{{ namespace }}planner-pitch-heading">Your gameweek outlook</h2><span>Captaincy included · {% if route_pitch %}With your route{% else %}Holding your squad{% endif %}</span></div>
   {% if route_pitch %}<p class="text-sm">Lineup edits apply to both outlooks. Each transfer uses the outgoing player’s place.</p>{% endif %}
-  {% if report.model.label %}<p class="text-sm text-gray-600 mb-3">{{ report.model.label }}</p>{% endif %}
   {% if report.lineup_warning %}<p class="app-notice app-notice-warning" role="status">{{ report.lineup_warning }}</p>{% endif %}
   <div class="planner-week-switcher" role="group" aria-label="Choose a forecast gameweek">
     {% for week in planner_weeks %}

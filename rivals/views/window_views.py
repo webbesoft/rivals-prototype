@@ -174,7 +174,7 @@ def window_context(request):
                 routes.append({**saved, "label": "Your saved plan · at save time"})
             else:
                 warning = (
-                    "Your saved transfers will appear with the next worker update."
+                    "Your saved transfers will appear when the plan updates."
                 )
     baseline = base.result["baseline"]
     latest = [r for r in routes if r["label"] != "Your saved plan · at save time"]
@@ -192,7 +192,6 @@ def window_context(request):
         "weeks": frame["weeks"],
         "week": frame["weeks"][0],
         "end": frame["weeks"][-1],
-        "model": frame["model"],
         "timings": base.result.get("timings", []),
         "prepared": base.prepared_at,
         "retrying": status == "error",

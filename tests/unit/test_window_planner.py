@@ -254,6 +254,7 @@ def test_worker_publication_pin_save_and_stale_inputs(
                     b"Weekly transfers and chips" in response.content
                     and b"Calculated" in response.content
                 )
+                assert base.frame["model"].encode() not in response.content
                 assert not response.context["pending"]
             for page, heading in (
                 (reverse("rivals:dashboard"), "Transfer outlook"),

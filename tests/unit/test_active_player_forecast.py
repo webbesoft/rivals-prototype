@@ -93,7 +93,9 @@ def test_opt_in_recalculates_plans_and_consistently_updates_ui_consumers(manager
             "partials/planner_pitch.html",
             {"report": preview, "planner_weeks": planner_pitch_weeks(preview)},
         )
-        assert "Revised component model" in html
+        assert "Your gameweek outlook" in html
+        assert preview["model"]["label"] not in html
+        assert preview["model"]["player_model"] not in html
         landing = LandingDataService()
         landing.fpl_api = api
         best_xi = landing.get_best_xi()
