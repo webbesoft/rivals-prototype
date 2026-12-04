@@ -6,7 +6,7 @@ from django.utils import timezone
 from rivals.models import WindowSearch, SyncState, TeamPlanningInput
 from .saved_window import saved_squad_rows, selected_decision
 from .decision_engine import DecisionEngine, digest
-from .window_planner import CHIP_NAMES, FREE_HIT, WindowPlanner
+from .window_planner import CHIP_NAMES, FREE_HIT, VERSION, WindowPlanner
 
 
 def search_key(frame, pin):
@@ -17,13 +17,10 @@ def planning_revision(user_id, team_id):
     # Earlier deadlines supply financial anchors. Selecting a plan changes its
     # active decision even when the input row's updated_at stays the same.
     rows = TeamPlanningInput.objects.filter(user_id=user_id, team_id=team_id)
-    return digest(
-        list(
-            rows.order_by("pk").values_list(
-                "pk", "updated_at", "active_decision_id", "active_decision__fingerprint"
-            )
-        )
+    inputs = rows.order_by("pk").values_list(
+        "pk", "updated_at", "active_decision_id", "active_decision__fingerprint"
     )
+    return digest([VERSION, list(inputs)])
 
 
 def current_publications(user):
@@ -31,6 +28,7 @@ def current_publications(user):
         user=user,
         team_id=user.team_id,
         pin={},
+        frame__version=VERSION,
         complete=True,
         deadline__gt=timezone.now(),
         prepared_at__isnull=False,
@@ -109,12 +107,13 @@ def window_overview(user, context=None, *, squad=False):
     if not active:
         return summary
     if (
-        active.snapshot.get("window")
-        and summary.get("saved_id") == active.pk
+        summary.get("saved_id") == active.pk
         and summary.get("saved_version") == active.fingerprint
-        and summary.get("saved_first")
     ):
-        return {"first": summary["saved_first"], "saved": True}
+        if not summary.get("saved_first"):
+            return {"first": None, "saved": True, "rejected": True}
+        if active.snapshot.get("window"):
+            return {"first": summary["saved_first"], "saved": True}
     first = next((r for r in saved_squad_rows(active) if r["gameweek"] == week), None)
     return {"first": first, "saved": True, "at_save_time": True}
 
@@ -152,6 +151,7 @@ def compute_window(user_id, guard):
         return {}
     revision = planning_revision(user.pk, user.team_id)
     engine = DecisionEngine(user).load(require_current_history=True)
+    stamp = f'{engine.context.get("season")}:{engine.context.get("scoring_gameweek")}'
     frame = freeze_window(engine)
     fingerprint = search_key(frame, {})
     result = compute_paths(frame, {})
@@ -196,6 +196,8 @@ def compute_window(user_id, guard):
         return None
     with transaction.atomic():
         guard()
+        if planning_revision(user.pk, user.team_id) != revision:
+            return None
         WindowSearch.objects.update_or_create(
             user=user,
             team=user.team,
@@ -210,46 +212,26 @@ def compute_window(user_id, guard):
             },
         )
         WindowSearch.objects.filter(user=user, deadline__lte=timezone.now()).delete()
-    return {"team": user.team_id, "week": frame["weeks"][0], "revision": revision}
+    return {
+        "team": user.team_id,
+        "week": frame["weeks"][0],
+        "revision": revision,
+        "stamp": stamp,
+    }
 
 
 def compute_paths(frame, pin):
     quick = WindowPlanner(frame)
     reports = [quick.report(pin), WindowPlanner(frame, deep=True).report(pin)]
-    timings: list[dict] = []
-    if not pin:
-        # Give each chip date its own search. Otherwise a narrow lead from
-        # early transfers can prune every path using a particular chip week.
-        for chip, start, end in frame["chips"]:
-            for week in frame["weeks"]:
-                if not start <= week <= end:
-                    continue
-                constrained = quick.report({"week": week, "chip": chip})
-                if not constrained["paths"]:
-                    continue
-                reports.append(constrained)
-                path = constrained["paths"][0]
-                other = next(
-                    (
-                        w
-                        for w in path["rows"]
-                        if w["chip"]
-                        and w["chip"] != chip
-                        and start <= w["gameweek"] <= end
-                    ),
-                    None,
-                )
-                timings.append(
-                    {
-                        "week": week,
-                        "chip": chip,
-                        "name": CHIP_NAMES[chip],
-                        "total": path["total"],
-                        "other": other["gameweek"] if other else None,
-                        "other_name": other["chip_name"] if other else "",
-                    }
-                )
-    result = merge_results(*reports)
+    dates = [
+        (chip, week, start, end)
+        for chip, start, end in frame["chips"]
+        for week in frame["weeks"]
+        if not pin and start <= week <= end
+    ]
+    for chip, week, _, _ in dates:
+        reports.append(quick.report({"week": week, "chip": chip}))
+    result = merge_results(*reports, dates=dates)
     if frame.get("fpl_team_id") and result["paths"]:
         leader = result["paths"][0]
         if any(row["chip"] == FREE_HIT for row in leader["rows"]):
@@ -257,31 +239,9 @@ def compute_paths(frame, pin):
                 leader, result["baseline"]
             )
             reports.append({"paths": [highest], "baseline": baseline})
-            result = merge_results(*reports)
+            result = merge_results(*reports, dates=dates)
             if personal:
                 result["personal"] = {**personal, "label": "Your Free Hit squad"}
-    # Include stronger dates found in the deeper unrestricted search.
-    for t in timings:
-        for candidate in result["paths"]:
-            if candidate["total"] <= t["total"]:
-                continue
-            line = next(r for r in candidate["rows"] if r["gameweek"] == t["week"])
-            if line["chip"] == t["chip"]:
-                t["total"] = candidate["total"]
-                other = next(
-                    (
-                        w
-                        for w in candidate["rows"]
-                        if w["chip"]
-                        and w["chip"] != t["chip"]
-                        and (w["gameweek"] <= 19) == (t["week"] <= 19)
-                    ),
-                    None,
-                )
-                t["other"] = other["gameweek"] if other else None
-                t["other_name"] = other["chip_name"] if other else ""
-        t["gap"] = result["paths"][0]["total"] - t["total"]
-    result["timings"] = timings
     return result
 
 
@@ -318,14 +278,45 @@ def first_action(route):
     return row["chip"], tuple((m["out"], m["in"]) for m in row["moves"])
 
 
-def merge_results(*reports):
+def merge_results(*reports, dates=()):
     """Compare quick, broad and user-discovered feasible paths on one baseline."""
     baseline = max((r["baseline"] for r in reports), key=lambda p: p["total"])
     routes = [p for r in reports for p in r["paths"]]
     if not routes:
-        return {"baseline": baseline, "paths": []}
+        return {"baseline": baseline, "paths": [], "timings": []}
     routes.sort(key=lambda p: p["total"], reverse=True)
     best = routes[0]
+    # Each date gets the strongest reported path before we narrow the display choices.
+    timings = []
+    for chip, week, start, end in dates:
+        path = next(
+            (
+                p
+                for p in routes
+                if any(w["gameweek"] == week and w["chip"] == chip for w in p["rows"])
+            ),
+            None,
+        )
+        if path:
+            other = next(
+                (
+                    w
+                    for w in path["rows"]
+                    if w["chip"] and w["chip"] != chip and start <= w["gameweek"] <= end
+                ),
+                None,
+            )
+            timings.append(
+                {
+                    "week": week,
+                    "chip": chip,
+                    "name": CHIP_NAMES[chip],
+                    "total": path["total"],
+                    "gap": best["total"] - path["total"],
+                    "other": other["gameweek"] if other else None,
+                    "other_name": other["chip_name"] if other else "",
+                }
+            )
     choices = [("Highest projected points", best)]
     alt = next((p for p in routes if first_action(p) != first_action(best)), None)
     chase = max(routes, key=lambda p: p["chase_score"])
@@ -354,4 +345,8 @@ def merge_results(*reports):
             ],
         }
 
-    return {"baseline": baseline, "paths": [rebase(label, p) for label, p in choices]}
+    return {
+        "baseline": baseline,
+        "paths": [rebase(label, p) for label, p in choices],
+        "timings": timings,
+    }

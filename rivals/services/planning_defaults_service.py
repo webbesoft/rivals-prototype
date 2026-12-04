@@ -24,7 +24,7 @@ class PlanningDefaults:
         self.transfers = list(
             self.team.transfers.filter(season=self.season, gameweek__lte=self.target)
             .select_related("player_in", "player_out")
-            .order_by("transfer_time", "pk")
+            .order_by("gameweek", "transfer_time", "pk")
         )
         self.by_week = defaultdict(list)
         for transfer in self.transfers:
@@ -139,9 +139,13 @@ class PlanningDefaults:
                 pass
         return None
 
-    def selling_price(self, pid):
+    def selling_price(self, pid, *, exact=False):
         player = self.players[pid]
         current = int(player.get("now_cost") or 0)
+
+        def sale(purchase):
+            return max(0, min(current, (current + purchase) // 2))
+
         record = next(
             (record for record in self.records if record.gameweek == self.target), None
         )
@@ -152,42 +156,45 @@ class PlanningDefaults:
                 if 0 <= price <= current:
                     return price
             else:
-                # Reconstruct the conservative purchase-price bound from the correction.
-                purchase = (
-                    max(0, 2 * price - int(old_market))
-                    if price < old_market
-                    else int(old_market)
-                )
-                return (
-                    current
-                    if current <= purchase
-                    else purchase + (current - purchase) // 2
-                )
-        acquired = next(
-            (
-                transfer
-                for transfer in reversed(self.transfers)
-                if self.player_id(transfer) == pid
-                and transfer.player_in_cost is not None
-                and (
-                    not self.history.get(transfer.gameweek)
-                    or self.history[transfer.gameweek].chip_name != "freehit"
-                )
-            ),
-            None,
-        )
-        if acquired:
-            purchase = int(acquired.player_in_cost)
-        else:
-            # Opening price is a useful estimate when acquisition history is missing.
-            purchase = current - int(player.get("cost_change_start") or 0)
-        return max(
-            0, current if current <= purchase else purchase + (current - purchase) // 2
-        )
+                if current == old_market:
+                    return price
+                # A confirmed sale can imply two purchase prices because FPL rounds down.
+                low = max(0, 2 * price - old_market)
+                high = low + 1 if price < old_market else max(current, old_market)
+                if not exact or sale(low) == sale(high):
+                    return sale(low)
+        for transfer in reversed(self.transfers):
+            history = self.history.get(transfer.gameweek)
+            if history and history.chip_name == "freehit":
+                continue
+            if self.player_id(transfer) == pid:
+                if transfer.player_in_cost is not None:
+                    return sale(int(transfer.player_in_cost))
+                break
+            if transfer.player_out_fpl_id == pid or (
+                transfer.player_out and transfer.player_out.fpl_id == pid
+            ):
+                break
+        if not exact:
+            return sale(current - int(player.get("cost_change_start") or 0))
+        return None
 
     def values(self, ids):
+        confirmed = {
+            str(pid): value
+            for pid in ids
+            if (value := self.selling_price(pid, exact=True)) is not None
+        }
         return {
             "free_transfers": self.free_transfers(),
             "bank": self.bank(),
-            "sales": {str(pid): self.selling_price(pid) for pid in ids},
+            "sales": {
+                str(pid): (
+                    confirmed[str(pid)]
+                    if str(pid) in confirmed
+                    else self.selling_price(pid)
+                )
+                for pid in ids
+            },
+            "confirmed_sales": confirmed,
         }

@@ -599,7 +599,9 @@ def select_decision(request, decision_id):
         DecisionRecord, pk=decision_id, user=request.user, team=request.user.team
     )
     try:
-        engine = DecisionEngine(request.user).load()
+        engine = DecisionEngine(request.user).load(
+            require_current_history=bool(record.snapshot.get("window"))
+        )
         week = engine.context["decision_gameweek"]
         if record.season != engine.context["season"]:
             raise ValueError("Choose a plan for the upcoming deadline.")

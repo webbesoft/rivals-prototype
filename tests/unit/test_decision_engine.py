@@ -1799,6 +1799,14 @@ def test_selling_prices_use_acquisition_cost_and_half_of_profit(
     )
     api.fetch_bootstrap_static.return_value["elements"][7]["now_cost"] = current
     assert defaults_for(manager, api).selling_price(8) == expected
+    Transfer.objects.create(
+        team=manager.team,
+        season="2026/27",
+        gameweek=10,
+        player_in=player,
+        player_in_cost=None,
+    )
+    assert "8" not in defaults_for(manager, api).values([8])["confirmed_sales"]
 
 
 @pytest.mark.django_db
@@ -2154,6 +2162,8 @@ def test_journal_status_updates_only_the_owners_record_and_accepts_known_choices
 def test_following_a_plan_updates_alternatives_for_the_same_team_and_deadline(
     client, manager
 ):
+    from rivals.services.saved_window import activate_record, selected_decision
+
     def plan(name, **fields):
         defaults = dict(user=manager, team=manager.team, season="2026/27", gameweek=15)
         return DecisionRecord.objects.create(**(defaults | fields), fingerprint=name)
@@ -2197,9 +2207,13 @@ def test_following_a_plan_updates_alternatives_for_the_same_team_and_deadline(
             "status", flat=True
         )
     ) == {"skipped"}
+    activate_record(rolling, 15)
     choose(alternative)
     assert DecisionRecord.objects.get(pk=alternative.pk).status == "acted"
     assert DecisionRecord.objects.get(pk=rolling.pk).status == "skipped"
+    assert selected_decision(manager, rolling.season, 15, window_only=True) is None
+    activate_record(rolling, 15)
+    assert selected_decision(manager, rolling.season, 15).pk == rolling.pk
     assert DecisionRecord.objects.filter(
         pk__in=[p.pk for p in unrelated], status="acted"
     ).count() == len(unrelated)

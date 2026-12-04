@@ -154,7 +154,7 @@ class DecisionInputForm(PlanningInputForm):
                         "team": engine.team.pk,
                         "free_transfers": data["free_transfers"],
                         "bank": data["bank"],
-                        "sales": data["sales"],
+                        "sales": data["confirmed_sales"],
                     },
                     salt="planning-defaults",
                 ),
@@ -231,11 +231,15 @@ class DecisionInputForm(PlanningInputForm):
                 "onchange"
             ] = f"this.form.elements.sell_{index}.value = ''; this.form.elements.out_1.value = ''; this.form.elements.in_1.value = ''; this.form.elements.out_2.value = ''; this.form.elements.in_2.value = '';"
             self.initial[f"owned_{index}"] = pid
+            confirmed_sale = data["confirmed_sales"].get(str(pid))
             self.initial[f"sell_{index}"] = (
-                Decimal(data["sales"][str(pid)]) / 10
-                if str(pid) in data["sales"]
-                else None
+                Decimal(confirmed_sale) / 10 if confirmed_sale is not None else None
             )
+            if confirmed_sale is None and str(pid) in data["sales"]:
+                estimate = Decimal(data["sales"][str(pid)]) / 10
+                self.fields[f"sell_{index}"].widget.attrs[
+                    "placeholder"
+                ] = f"{estimate:.1f}"
             self.squad_rows.append(
                 {
                     "player_field": self[f"owned_{index}"],

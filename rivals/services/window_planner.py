@@ -13,7 +13,7 @@ BOOST = "bboost"
 FREE_HIT = "freehit"
 CHIP_NAMES = {BOOST: "Bench Boost", FREE_HIT: "Free Hit", "": ""}
 FREE_HIT_MARGIN = 0.5
-VERSION = 3
+VERSION = 4
 
 
 def freeze_window(engine):
@@ -67,7 +67,7 @@ def freeze_window(engine):
         "ids": engine.ids,
         "bank": data["bank"],
         "ft": data["free_transfers"],
-        "sales": data["sales"],
+        "sales": data["confirmed_sales"],
         "lineup": engine.planned_lineup,
         "rival": rival.get("ids", []),
         "players": players,
@@ -122,6 +122,7 @@ class WindowPlanner:
         self.price = {pid: p["price"] for pid, p in self.players.items()}
         self.sale = {int(k): v for k, v in frame["sales"].items()}
         squad = tuple(sorted(frame["ids"]))
+        self.unknown_sales = set(squad).difference(self.sale)
         self.root = Path(
             squad,
             frozenset(
@@ -254,12 +255,66 @@ class WindowPlanner:
         best = squad if bank >= 0 and self.legal_temporary_squad(squad) else None
         best_score = self.line(best, i)[2] if best else float("-inf")
         retained = tuple(p for p in squad if not self.players[p]["buy"])
-        for ids in self.fh_candidates(i, retained):
-            if sum(prices[p] for p in ids) <= budget:
-                score = self.line(ids, i)[2]
-                if score > best_score:
-                    best, best_score = ids, score
+        affordable = [
+            ids
+            for ids in self.fh_candidates(i, retained)
+            if self.unknown_sales.issubset(ids)
+            and sum(prices[p] for p in ids) <= budget
+        ]
+        if not affordable:
+            fallback = self.feasible_free_hit(i, retained, prices, budget)
+            if fallback:
+                affordable.append(fallback)
+        for ids in affordable:
+            score = self.line(ids, i)[2]
+            if score > best_score:
+                best, best_score = ids, score
         return best
+
+    def feasible_free_hit(self, i, retained, prices, budget):
+        """Find a legal, affordable squad when ranked greedy fills miss one."""
+        required = self.unknown_sales
+        clubs = Counter(self.players[p]["club"] for p in required)
+        if any(count > 3 for count in clubs.values()):
+            return None
+        positions = Counter(self.players[p]["pos"] for p in required)
+        target = tuple(SQUAD_SHAPE[pos] - positions[pos] for pos in SQUAD_SHAPE)
+        available = budget - sum(prices[p] for p in required)
+        groups = defaultdict(lambda: defaultdict(list))
+        for pos, players in self.free_hit_pool(retained).items():
+            for pid in players:
+                if pid not in required:
+                    groups[self.players[pid]["club"]][pos].append(pid)
+
+        # Keep the cheapest way to fill each set of position slots, one club at a time.
+        best = {(0, 0, 0, 0): (0, ())}
+        for club, players_by_position in groups.items():
+            capacity = 3 - clubs[club]
+            states = {(shape, 0): value for shape, value in best.items()}
+            for pos, players in players_by_position.items():
+                order = sorted(
+                    players, key=lambda p: (prices[p], -self.scores[i][p], p)
+                )
+                for pid in order[: min(target[pos - 1], capacity)]:
+                    for (shape, used), (cost, squad) in list(states.items()):
+                        amount = cost + prices[pid]
+                        if (
+                            used == capacity
+                            or shape[pos - 1] == target[pos - 1]
+                            or amount > available
+                        ):
+                            continue
+                        filled = list(shape)
+                        filled[pos - 1] += 1
+                        key = (tuple(filled), used + 1)
+                        if key not in states or amount < states[key][0]:
+                            states[key] = (amount, (*squad, pid))
+            for (shape, _), option in states.items():
+                if shape not in best or option[0] < best[shape][0]:
+                    best[shape] = option
+        if target in best and best[target][0] <= available:
+            return tuple(sorted((*required, *best[target][1])))
+        return None
 
     def free_hit_choices(self, path, i, original):
         """Refine the chosen week's temporary squad and draw a close scoring XI."""
@@ -275,6 +330,8 @@ class WindowPlanner:
             spare = budget - sum(prices[p] for p in squad)
             clubs = Counter(self.players[p]["club"] for p in squad)
             for old in squad:
+                if old in self.unknown_sales:
+                    continue
                 player = self.players[old]
                 for new in pool[player["pos"]]:
                     if new in squad or prices[new] > spare + prices[old]:
@@ -348,6 +405,8 @@ class WindowPlanner:
         width = 5 if self.deep else 2
         moves = []
         for old in path.squad:
+            if old in self.unknown_sales:
+                continue
             if pin.get("move") == "keep" and pin["out"] == old:
                 continue
             pool = self.pools[i][self.players[old]["pos"]]
@@ -401,6 +460,8 @@ class WindowPlanner:
     def transfer(self, path, moves):
         if not moves:
             return path
+        if any(a in self.unknown_sales for a, _ in moves):
+            return None
         bank = path.bank + sum(
             (self.sale[a] if a in path.discounts else self.price[a]) - self.price[b]
             for a, b in moves
@@ -656,7 +717,7 @@ class WindowPlanner:
             saved_lineup = None
             if r["chip"] == FREE_HIT:
                 temporary = tuple(sorted(r["ids"]))
-                if any(
+                if not self.unknown_sales.issubset(temporary) or any(
                     p not in self.players
                     or (p not in path.squad and not self.players[p]["buy"])
                     for p in temporary

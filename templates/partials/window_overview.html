@@ -16,7 +16,7 @@
         </details>
       {% endif %}
     {% else %}
-      <p class="plan-overview-note" role="status">{% if window_summary.saved %}Open the planner to see your saved squad outlook.{% else %}Awaiting the next published forecast.{% endif %}</p>
+      <p class="plan-overview-note" role="status">{% if window_summary.rejected %}Your saved plan no longer fits the current squad, chips or budget.{% elif window_summary.saved %}Open the planner to see your saved squad outlook.{% else %}Awaiting the next published forecast.{% endif %}</p>
     {% endif %}
   </div>
   <a class="plan-overview-link" href="{% url 'rivals:decisions' %}{% if window_summary.saved %}?lineup=1#decision-workspace{% elif surface == 'squad' %}#window-planner{% endif %}">

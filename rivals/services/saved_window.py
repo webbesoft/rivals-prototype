@@ -23,7 +23,7 @@ def selected_decision(user, season, week, *, window_only=False):
         season=season,
         gameweek__range=(week - 5, week),
         active_decision__isnull=False,
-    )
+    ).exclude(active_decision__status="skipped")
     if window_only:
         selections = selections.filter(active_decision__snapshot__window__isnull=False)
     for planning in (
@@ -38,6 +38,7 @@ def selected_decision(user, season, week, *, window_only=False):
         user=user,
         team_id=user.team_id,
         season=season,
+        status__in=("planned", "acted"),
         snapshot__window__rows__0__gameweek__gte=week - 5,
         snapshot__window__rows__0__gameweek__lte=week,
     ).order_by("-snapshot__window__rows__0__gameweek", "-pk")
@@ -80,6 +81,7 @@ def saved_squad_rows(record):
     return rows
 
 
+@transaction.atomic
 def activate_record(record, gameweek=None):
     inputs = record.snapshot.get("report", {}).get("inputs", {})
     planning, _ = TeamPlanningInput.objects.get_or_create(
@@ -95,6 +97,9 @@ def activate_record(record, gameweek=None):
         },
     )
     TeamPlanningInput.objects.filter(pk=planning.pk).update(active_decision=record)
+    DecisionRecord.objects.filter(pk=record.pk, status="skipped").update(
+        status="planned"
+    )
     from .window_results import queue_window
 
     transaction.on_commit(
@@ -128,6 +133,15 @@ def save_path(user, frame, route, baseline, fingerprint, model, inputs, *, resum
         record = selected_decision(user, season, start)
         if record and not record.snapshot.get("window"):
             record = selected_decision(user, season, start, window_only=True)
+        if record is None:
+            # An explicit re-save can select an earlier skipped choice again.
+            record = DecisionRecord.objects.filter(
+                user=user,
+                team_id=user.team_id,
+                season=season,
+                snapshot__choice=fingerprint,
+                snapshot__window__rows__0__gameweek=start,
+            ).first()
     if record and record.snapshot.get("choice", record.fingerprint) == fingerprint:
         activate_record(record, start)
         return record

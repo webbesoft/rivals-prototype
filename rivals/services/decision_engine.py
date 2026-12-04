@@ -141,16 +141,21 @@ class DecisionEngine:
             # A squad publication can arrive before the history job imports its chip.
             history = self.api.fetch_team_history(self.team.fpl_team_id) or {}
             chips = {c["event"]: c["name"] for c in history.get("chips", [])}
+            expected = {
+                week: name for week, name in chips.items() if week <= source_week
+            }
+            expected.setdefault(source_week, None)
+            imported = dict(
+                self.team.gameweek_data.filter(
+                    season=self.context["season"], gameweek__in=expected
+                ).values_list("gameweek", "chip_name")
+            )
             if (
                 "chips" not in history
                 or not any(
                     gw["event"] == source_week for gw in history.get("current", [])
                 )
-                or not self.team.gameweek_data.filter(
-                    season=self.context["season"],
-                    gameweek=source_week,
-                    chip_name=chips.get(source_week),
-                ).exists()
+                or imported != expected
             ):
                 from .refresh_service import enqueue_refresh
 
@@ -255,9 +260,10 @@ class DecisionEngine:
             raise ValueError(
                 "Your squad needs 2 goalkeepers, 5 defenders, 5 midfielders and 3 forwards."
             )
-        if (not holding or set(ids) != set(self.public_ids)) and max(
-            Counter(self.players[pid]["team"] for pid in ids).values()
-        ) > 3:
+        if (
+            not holding
+            and max(Counter(self.players[pid]["team"] for pid in ids).values()) > 3
+        ):
             raise ValueError("Choose no more than 3 players from any club.")
 
     def inputs(self):

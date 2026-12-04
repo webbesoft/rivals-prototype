@@ -76,7 +76,9 @@ def named_route(route, frame, query):
         moves.add(query)
     trail = []
     for p in sorted(moves):
-        player = frame["players"][str(p)]
+        player = frame["players"].get(str(p))
+        if not player:
+            continue
         cells = []
         for i, row in enumerate(route["rows"]):
             role = (
@@ -89,8 +91,14 @@ def named_route(route, frame, query):
             cells.append(
                 {
                     "role": role,
-                    "fixtures": ", ".join(player["fixtures"][i]) or "Blank",
-                    "score": player["scores"][i],
+                    "fixtures": (
+                        (", ".join(player["fixtures"][i]) or "Blank")
+                        if i < len(player["fixtures"])
+                        else "Unavailable"
+                    ),
+                    "score": (
+                        player["scores"][i] if i < len(player["scores"]) else None
+                    ),
                 }
             )
         trail.append({"name": player["name"], "weeks": cells})
@@ -284,7 +292,7 @@ def save_window(request):
             pk=key, user=request.user, team=request.user.team
         )
         pin = row.pin
-        engine = DecisionEngine(request.user).load()
+        engine = DecisionEngine(request.user).load(require_current_history=True)
         frame = freeze_window(engine)
         if search_key(frame, row.pin) != row.fingerprint:
             base = (
