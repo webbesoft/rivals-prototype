@@ -2151,6 +2151,97 @@ def test_journal_status_updates_only_the_owners_record_and_accepts_known_choices
     assert record.status == "held"
 
 
+def test_following_a_plan_updates_alternatives_for_the_same_team_and_deadline(
+    client, manager
+):
+    def plan(name, **fields):
+        defaults = dict(user=manager, team=manager.team, season="2026/27", gameweek=15)
+        return DecisionRecord.objects.create(**(defaults | fields), fingerprint=name)
+
+    def choose(record):
+        return client.post(
+            reverse("rivals:decisions.status", args=[record.pk]),
+            {"status": "acted"},
+            follow=True,
+        )
+
+    rolling = plan(
+        "rolling", gameweek=14, snapshot={"window": {"rows": [{"gameweek": 15}]}}
+    )
+    previous = plan("previous", status="acted")
+    alternative = plan("alternative")
+    other_user = get_user_model().objects.create_user(
+        username="reader", email="reader@example.test"
+    )
+    other_team = Team.objects.create(fpl_team_id="777", team_name="Other XI")
+    unrelated = [
+        plan("other manager", user=other_user, status="acted"),
+        plan("other team", team=other_team, status="acted"),
+        plan("last season", season="2025/26", status="acted"),
+        plan("earlier week", gameweek=14, status="acted"),
+        plan(
+            "already rolled forward",
+            gameweek=15,
+            status="acted",
+            snapshot={"window": {"rows": [{"gameweek": 16}]}},
+        ),
+    ]
+    client.force_login(manager)
+    response = choose(rolling)
+    assert response.status_code == 200
+    assert response.content.count(b'value="skipped" selected') == 2
+    choose(rolling)
+    assert DecisionRecord.objects.get(pk=rolling.pk).status == "acted"
+    assert set(
+        DecisionRecord.objects.filter(pk__in=[previous.pk, alternative.pk]).values_list(
+            "status", flat=True
+        )
+    ) == {"skipped"}
+    choose(alternative)
+    assert DecisionRecord.objects.get(pk=alternative.pk).status == "acted"
+    assert DecisionRecord.objects.get(pk=rolling.pk).status == "skipped"
+    assert DecisionRecord.objects.filter(
+        pk__in=[p.pk for p in unrelated], status="acted"
+    ).count() == len(unrelated)
+
+
+def test_followed_choice_updates_only_archived_versions_for_that_deadline(
+    client, manager
+):
+    def version(week):
+        return {"window": {"rows": [{"gameweek": week}]}, "status": "acted"}
+
+    rolling = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=13,
+        fingerprint="revised",
+        status="acted",
+        snapshot={**version(15), "revisions": [version(13), version(14), version(15)]},
+    )
+    chosen = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=14,
+        fingerprint="selected",
+    )
+    client.force_login(manager)
+    for plan in (chosen, rolling):
+        client.post(
+            reverse("rivals:decisions.status", args=[plan.pk]), {"status": "acted"}
+        )
+    rolling.refresh_from_db()
+    assert rolling.status == "acted"
+    assert [r["status"] for r in rolling.snapshot["revisions"]] == [
+        "acted",
+        "skipped",
+        "skipped",
+    ]
+    assert DecisionRecord.objects.get(pk=chosen.pk).status == "acted"
+
+
 def test_planner_rejects_unusable_selections_and_explains_missing_forecasts(
     client, manager, api
 ):

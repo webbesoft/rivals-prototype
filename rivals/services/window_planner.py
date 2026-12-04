@@ -445,7 +445,7 @@ class WindowPlanner:
                 weights[p] -= self.scores[i][p]
         return sqrt(sum((v * self.players[p]["risk"]) ** 2 for p, v in weights.items()))
 
-    def search(self, pin=None, *, hold=False, exhaustive=False):
+    def search(self, pin=None, *, hold=False, exhaustive=False, start=None):
         pin = pin or {}
         self.fh_ceiling = [0.0] * len(self.weeks)
         if any(chip == FREE_HIT for chip, _, _ in self.chips):
@@ -459,8 +459,9 @@ class WindowPlanner:
             self.line(tuple(sorted(self.frame["rival"] or self.root.squad)), i)
             for i in range(len(self.weeks))
         ]
-        paths = [self.root]
-        for i, w in enumerate(self.weeks):
+        paths = [start or self.root]
+        for i in range(len(paths[0].rows), len(self.weeks)):
+            w = self.weeks[i]
             constraint = pin if pin.get("week") == w or pin.get("week") == "all" else {}
             forced = None
             if "fixed_moves" in pin and w <= pin["week"]:
@@ -539,7 +540,8 @@ class WindowPlanner:
     def replay(self, rows):
         """Reprice the saved weekly decisions against the current permanent squad."""
         path = self.root
-        if [r["gameweek"] for r in rows] != self.weeks:
+        rows = [r for r in rows if self.weeks[0] <= r["gameweek"] <= self.weeks[-1]]
+        if not rows or [r["gameweek"] for r in rows] != self.weeks[: len(rows)]:
             return None
         for i, r in enumerate(rows):
             moves = tuple((m["out"], m["in"]) for m in r["moves"])
@@ -579,6 +581,9 @@ class WindowPlanner:
             )
             if path is None:
                 return None
+        if len(rows) < len(self.weeks):
+            extensions = self.search(start=path)
+            return max(extensions, key=lambda p: p.total, default=None)
         return path
 
     def describe(self, path, baseline):

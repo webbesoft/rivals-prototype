@@ -80,8 +80,10 @@ def review_decisions(api=None):
                 else None
             ),
         }
-        record.save(update_fields=["outcomes"])
-        reviewed += 1
+        # A manager can revise the path while the worker is fetching scores.
+        reviewed += DecisionRecord.objects.filter(
+            pk=record.pk, fingerprint=record.fingerprint
+        ).update(outcomes=record.outcomes)
     return reviewed
 
 

@@ -708,3 +708,255 @@ def test_edit_between_publication_and_success_requests_refresh(
         bank=10, updated_at=success_at - timedelta(seconds=1)
     )
     assert queue_window(manager.pk, manager.team_id, ctx)
+
+
+def test_saved_window_revises_one_journal_entry_and_can_resume_an_older_path(
+    client, manager
+):
+    from django.core import signing
+    from django.utils import timezone
+    from datetime import timedelta
+    from rivals.models import TeamPlanningInput
+    from rivals.services.decision_engine import digest
+    from rivals.services.window_results import search_key
+
+    login(client, manager)
+    deadline = timezone.now() + timedelta(days=1)
+
+    def publication(start):
+        f = frame(range(start, start + 6))
+        f.update(season="2026/27", deadline=deadline.isoformat())
+        solver = WindowPlanner(f)
+        hold = solver.search(hold=True)[0]
+        baseline = solver.describe(hold, hold)
+        paths = []
+        for chip in (BOOST, FREE_HIT):
+            rows = [
+                {**r, "chip": chip if i == 0 else "", "ids": f["ids"]}
+                for i, r in enumerate(baseline["rows"])
+            ]
+            paths.append(solver.describe(solver.replay(rows), hold))
+        row = WindowSearch.objects.create(
+            user=manager,
+            team=manager.team,
+            fingerprint=search_key(f, {}),
+            pin={},
+            frame=f,
+            complete=True,
+            deadline=deadline,
+            prepared_at=timezone.now(),
+            result={"baseline": baseline, "paths": paths},
+        )
+        return f, row
+
+    def save(row, index):
+        token = signing.dumps(
+            [manager.pk, row.pk, digest(row.result["paths"][index])], salt="window-plan"
+        )
+        response = client.post(
+            reverse("rivals:decisions.window.save"), {"choice": token}
+        )
+        assert response.status_code == 302
+
+    with (
+        patch("rivals.views.window_views.DecisionEngine") as engine,
+        patch("rivals.views.window_views.freeze_window") as freeze,
+    ):
+        engine.return_value.load.return_value.team = manager.team
+        engine.return_value.load.return_value.model_info.return_value = {}
+        engine.return_value.load.return_value.inputs.return_value = {}
+        f, first = publication(14)
+        freeze.return_value = f
+        save(first, 0)
+        record = DecisionRecord.objects.get()
+        select = reverse("rivals:decisions.select", args=[record.pk])
+        original = record.fingerprint
+        original_week = record.snapshot["chosen"]["lineups"][0]
+        original_hold = record.snapshot["report"]["baseline"]["lineups"][0]
+        record.outcomes = {"weeks": {"14": {"plan": 66, "hold": 60}}, "complete": False}
+        record.status = "acted"
+        record.save(update_fields=["outcomes", "status"])
+        f, next_week = publication(15)
+        freeze.return_value = f
+        save(next_week, 1)
+        save(next_week, 1)
+        assert DecisionRecord.objects.count() == 1
+        from rivals.services.saved_window import save_path
+
+        route = next_week.result["paths"][0]
+        with pytest.raises(ValueError, match="saved path has changed"):
+            save_path(
+                manager,
+                f,
+                route,
+                next_week.result["baseline"],
+                original,
+                {},
+                {},
+                resume=record,
+            )
+        with pytest.raises(ValueError, match="deadline has passed"):
+            save_path(
+                manager,
+                {**f, "deadline": timezone.now().isoformat()},
+                route,
+                next_week.result["baseline"],
+                original,
+                {},
+                {},
+            )
+        record.refresh_from_db()
+        assert record.snapshot["chosen"]["lineups"][0] == original_week
+        assert record.snapshot["report"]["baseline"]["lineups"][0] == original_hold
+        assert record.snapshot["report"]["weeks"] == list(range(14, 21))
+        assert [r["gameweek"] for r in record.snapshot["window"]["rows"]] == list(
+            range(15, 21)
+        )
+        assert record.outcomes["weeks"]["14"]["plan"] == 66
+        assert (
+            TeamPlanningInput.objects.get(gameweek=15).active_decision_id == record.pk
+        )
+        assert record.status == "planned"
+        assert record.snapshot["revisions"][0]["status"] == "acted"
+        assert len(record.snapshot["revisions"]) == 1
+        assert record.snapshot["window"]["rows"][0]["chip"] == FREE_HIT
+        # After the one-week deviation, resume the original choices from GW16.
+        f, _ = publication(16)
+        upcoming = {"season": "2026/27", "decision_gameweek": 16}
+        with patch(
+            "rivals.services.gameweek_context_service.GameweekContextService.cached",
+            return_value=upcoming,
+        ):
+            journal = client.get(reverse("rivals:decisions.journal"))
+        assert journal.context["journal_stats"]["total"] == 1
+        assert b"Use from GW16" in journal.content and b"Version 1" in journal.content
+        from rivals.services.saved_window import selected_decision
+
+        assert selected_decision(manager, "2026/27", 16).pk == record.pk
+        assert selected_decision(manager, "2026/27", 21) is None
+        assert selected_decision(manager, "2027/28", 16) is None
+        with (
+            patch("rivals.views.decision_views.DecisionEngine") as current,
+            patch("rivals.services.window_planner.freeze_window", return_value=f),
+        ):
+            current.return_value.load.return_value = (
+                engine.return_value.load.return_value
+            )
+            current.return_value.load.return_value.context = upcoming
+            assert client.post(select, {"revision": "unknown"}).url == reverse(
+                "rivals:decisions.journal"
+            )
+            with patch.dict(upcoming, season="2027/28"):
+                assert client.post(select, {"revision": original}).url == reverse(
+                    "rivals:decisions.journal"
+                )
+            with patch(
+                "rivals.services.window_planner.WindowPlanner.replay", return_value=None
+            ):
+                assert client.post(select, {"revision": original}).url == reverse(
+                    "rivals:decisions.journal"
+                )
+            response = client.post(select, {"revision": original})
+            assert response.url == reverse("rivals:decisions")
+        record.refresh_from_db()
+        assert record.snapshot["window"]["rows"][0]["chip"] == ""
+        assert record.snapshot["chosen"]["lineups"][0] == original_week
+        assert record.snapshot["chosen"]["lineups"][1]["chip"] == FREE_HIT
+        assert record.snapshot["window"]["rows"][-1]["gameweek"] == 21
+        assert record.snapshot["report"]["weeks"] == list(range(14, 22))
+        assert [w["gameweek"] for w in record.snapshot["locked_rows"]] == [14, 15]
+        assert DecisionRecord.objects.count() == 1
+
+
+def test_journal_rounds_forecast_gain(manager, client):
+    login(client, manager)
+    DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=14,
+        fingerprint="precision",
+        snapshot={"chosen": {"net_gain": 7.502760196872316}},
+    )
+    html = client.get(reverse("rivals:decisions.journal")).content.decode()
+    assert "+7.5<small>" in html and "7.502760" not in html
+
+
+def test_worker_carries_legacy_window_into_next_deadline(
+    client, manager, api, current_history
+):
+    from rivals.services.saved_window import activate_record
+    from rivals.services.window_results import compute_window, published
+
+    login(client, manager)
+    old = frame(range(10, 16))
+    old["chips"] = []
+    solver = WindowPlanner(old)
+    hold = solver.search(hold=True)[0]
+    route = solver.describe(hold, hold)
+    record = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=10,
+        fingerprint="legacy-hold-window",
+        snapshot={
+            "window": route,
+            "chosen": {"lineups": route["rows"]},
+            "report": {"weeks": old["weeks"], "baseline": {"lineups": route["rows"]}},
+        },
+    )
+    activate_record(record)
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        compute_window(manager.pk, lambda: None)
+        result = published(manager).result
+        assert result["saved_id"] == record.pk
+        rows = result["saved"]["rows"]
+        assert [w["gameweek"] for w in rows] == list(range(11, 17))
+        assert all(not (w["chip"] or w["moves"]) for w in rows[:-1])
+        response = client.get(reverse("rivals:decisions.window"))
+        saved = next(
+            r for r in response.context["routes"] if r["label"] == "Your saved plan"
+        )
+        assert saved["extended_after"] == 15
+        # A separate single-deadline choice can temporarily be active.
+        legacy = DecisionRecord.objects.create(
+            user=manager,
+            team=manager.team,
+            season="2026/27",
+            gameweek=11,
+            fingerprint="editor-choice",
+            snapshot={"chosen": {"moves": []}},
+        )
+        activate_record(legacy)
+        response = client.get(reverse("rivals:decisions.window"))
+        assert response.context["has_window_plan"]
+        assert (
+            client.post(
+                reverse("rivals:decisions.window.save"), {"choice": saved["token"]}
+            ).status_code
+            == 400
+        )
+        choice = response.context["routes"][0]["token"]
+        assert (
+            client.post(
+                reverse("rivals:decisions.window.save"), {"choice": choice}
+            ).status_code
+            == 302
+        )
+        # Refresh the continuation against the newly active version.
+        compute_window(manager.pk, lambda: None)
+        response = client.get(reverse("rivals:decisions.window"))
+        saved = next(
+            r for r in response.context["routes"] if r["label"] == "Your saved plan"
+        )
+        assert (
+            client.post(
+                reverse("rivals:decisions.window.save"), {"choice": saved["token"]}
+            ).status_code
+            == 302
+        )
+    record.refresh_from_db()
+    assert DecisionRecord.objects.filter(snapshot__window__isnull=False).count() == 1
+    assert record.snapshot["report"]["weeks"] == list(range(10, 17))
+    assert record.snapshot["locked_rows"] == route["rows"][:1]

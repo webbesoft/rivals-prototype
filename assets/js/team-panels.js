@@ -26,6 +26,12 @@
     if (!status.hidden) status.textContent = message || panel.dataset.errorMessage;
   }
   document.addEventListener('htmx:afterRequest', (event) => finishRequest(event));
+  document.addEventListener('htmx:sendError', (event) => {
+    const { elt, xhr } = event.detail;
+    if (elt.matches('a[data-chip-date]') && latestRequests.get(requestPanels.get(xhr)) === xhr) {
+      window.location.assign(elt.href);
+    }
+  });
   document.addEventListener('htmx:timeout', (event) => {
     const panel = requestPanels.get(event.detail.xhr) || panelFor(event);
     finishRequest(event, panel?.dataset.timeoutMessage || 'This is taking longer than expected. Please try again.');

@@ -22,6 +22,7 @@
             <div><dt>Gain vs hold</dt><dd>{{ route.gain|stringformat:"+.1f" }}</dd></div>
           </dl>
         </header>
+        {% if route.extended_after %}<p class="window-gap">The weeks after GW{{ route.extended_after }} extend your saved path.</p>{% endif %}
         {% if route.gap > 0 %}<p class="window-gap">{% if route.gap < 0.05 %}Less than 0.1{% else %}{{ route.gap|floatformat:1 }}{% endif %} pts behind the leading path</p>{% endif %}
         <details class="window-disclosure" {% if forloop.first %}open{% endif %}>
           <summary>Weekly transfers and chips</summary>
@@ -34,14 +35,14 @@
             <tbody>{% for player in route.trail %}<tr><th scope="row">{{ player.name }}</th>{% for cell in player.weeks %}<td>{{ cell.fixtures }}<small>{{ cell.score|floatformat:1 }} · {{ cell.role }}</small></td>{% endfor %}</tr>{% endfor %}</tbody>
           </table></div>
         </details>{% endif %}
-        {% if route.token %}<form class="window-path-footer" method="post" action="{% url 'rivals:decisions.window.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ route.token }}"><button class="app-secondary-button">Save this path</button></form>{% endif %}
+        {% if route.token %}<form class="window-path-footer" method="post" action="{% url 'rivals:decisions.window.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ route.token }}"><button class="app-secondary-button">{% if has_window_plan %}Update saved path{% else %}Save this path{% endif %}</button></form>{% endif %}
       </article>
     {% endfor %}
     <div class="window-reference">
       {% if timings %}<details class="window-disclosure"><summary>Compare chip dates</summary>
         <p>Projected window points with each chip date fixed. Select a gameweek to see its transfer path.</p>
         <div class="window-scroll" tabindex="0" role="region" aria-label="Chip timing comparisons"><table class="window-table"><thead><tr><th scope="col">Chip</th><th scope="col">Week</th><th class="num" scope="col">Window points</th><th class="num" scope="col">Behind leader</th><th scope="col">Other chip</th></tr></thead><tbody>
-        {% for t in timings %}<tr><th scope="row">{{ t.name }}</th><td><a href="{% url 'rivals:decisions' %}?chip={{ t.chip }}&amp;week={{ t.week }}" hx-get="{% url 'rivals:decisions.window' %}?chip={{ t.chip }}&amp;week={{ t.week }}" hx-target="#window-planner" hx-swap="outerHTML">GW{{ t.week }}</a></td><td class="num">{{ t.total|floatformat:1 }}</td><td class="num">{{ t.gap|floatformat:1 }}</td><td>{% if t.other %}{{ t.other_name }} · GW{{ t.other }}{% else %}Unused in this chip window{% endif %}</td></tr>{% endfor %}
+        {% for t in timings %}<tr><th scope="row">{{ t.name }}</th><td><a data-chip-date href="{% url 'rivals:decisions' %}?chip={{ t.chip }}&amp;week={{ t.week }}" hx-get="{% url 'rivals:decisions.window' %}?chip={{ t.chip }}&amp;week={{ t.week }}" hx-target="#window-planner" hx-swap="outerHTML">GW{{ t.week }}</a></td><td class="num">{{ t.total|floatformat:1 }}</td><td class="num">{{ t.gap|floatformat:1 }}</td><td>{% if t.other %}{{ t.other_name }} · GW{{ t.other }}{% else %}Unused in this chip window{% endif %}</td></tr>{% endfor %}
         </tbody></table></div>
       </details>{% endif %}
       <details class="window-disclosure"><summary>Hold permanent squad <span>{{ baseline.total|floatformat:1 }} pts</span></summary>{% include "partials/window_weeks.html" with rows=baseline.rows %}</details>

@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from rivals.models import WindowSearch, SyncState, TeamPlanningInput
+from .saved_window import selected_decision
 from .decision_engine import DecisionEngine, digest
 from .window_planner import CHIP_NAMES, WindowPlanner
 
@@ -17,7 +18,11 @@ def planning_revision(user_id, team_id):
     # active decision even when the input row's updated_at stays the same.
     rows = TeamPlanningInput.objects.filter(user_id=user_id, team_id=team_id)
     return digest(
-        list(rows.order_by("pk").values_list("pk", "updated_at", "active_decision_id"))
+        list(
+            rows.order_by("pk").values_list(
+                "pk", "updated_at", "active_decision_id", "active_decision__fingerprint"
+            )
+        )
     )
 
 
@@ -98,9 +103,10 @@ def compute_window(user_id, guard):
     frame = freeze_window(engine)
     fingerprint = search_key(frame, {})
     result = compute_paths(frame, {})
-    active = engine.saved.active_decision if engine.saved else None
+    active = selected_decision(user, frame["season"], frame["weeks"][0])
     if active:
         result["saved_id"] = active.pk
+        result["saved_fingerprint"] = active.fingerprint
         solver = WindowPlanner(frame, deep=True)
         baseline = solver.search(hold=True)[0]
         if active.snapshot.get("window"):

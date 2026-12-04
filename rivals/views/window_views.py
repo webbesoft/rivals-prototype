@@ -3,14 +3,13 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core import signing
-from django.db import transaction
 from django.http import HttpResponseBadRequest
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from core.rate_limits import rate_limit
-from rivals.models import DecisionRecord, TeamPlanningInput, WindowSearch, SyncState
+from rivals.models import WindowSearch, SyncState
 from rivals.services.decision_engine import DecisionEngine, DecisionUnavailable, digest
 from rivals.services.window_planner import BOOST, FREE_HIT, freeze_window
 from rivals.services.window_results import (
@@ -20,7 +19,11 @@ from rivals.services.window_results import (
     search_key,
     window_overview,
 )
-from .decision_views import activate_record
+from rivals.services.saved_window import (
+    overlapping_window,
+    save_path,
+    selected_decision,
+)
 
 
 def read_pin(params, frame):
@@ -135,47 +138,33 @@ def window_context(request):
     else:
         for route in base.result["paths"]:
             add(base, route)
-    active = (
-        TeamPlanningInput.objects.filter(
-            user=user,
-            team_id=user.team_id,
-            season=frame["season"],
-            gameweek=frame["weeks"][0],
-        )
-        .values_list("active_decision_id", flat=True)
-        .first()
-    )
+    active = selected_decision(user, frame["season"], frame["weeks"][0])
     warning = ""
     if active:
-        if base.result.get("saved_id") == active:
+        if (
+            base.result.get("saved_id") == active.pk
+            and base.result.get("saved_fingerprint") == active.fingerprint
+        ):
             if base.result.get("saved"):
-                routes.append(
-                    named_route(
-                        {**base.result["saved"], "label": "Your saved plan"},
-                        frame,
-                        None,
-                    )
-                )
+                add(base, base.result["saved"], "Your saved plan")
+                if not active.snapshot.get("window"):
+                    routes[-1].pop("token")
+                else:
+                    last_week = active.snapshot["window"]["rows"][-1]["gameweek"]
+                    if last_week < frame["weeks"][-1]:
+                        routes[-1]["extended_after"] = last_week
             else:
                 warning = (
                     "Your saved plan no longer fits the current squad, chips or budget."
                 )
         else:
-            saved = (
-                DecisionRecord.objects.filter(
-                    pk=active, user=user, team_id=user.team_id
-                )
-                .values_list("snapshot__window", flat=True)
-                .first()
-            )
-            if saved:
+            saved = active.snapshot.get("window")
+            if saved and saved["rows"][0]["gameweek"] == frame["weeks"][0]:
                 # The snapshot has move names and scores from its own deadline.
                 # Current player forecasts may have changed or disappeared.
                 routes.append({**saved, "label": "Your saved plan · at save time"})
             else:
-                warning = (
-                    "Your saved transfers will appear when the plan updates."
-                )
+                warning = "Your saved transfers will appear when the plan updates."
     baseline = base.result["baseline"]
     latest = [r for r in routes if r["label"] != "Your saved plan · at save time"]
     for route in latest:
@@ -187,6 +176,13 @@ def window_context(request):
         ]
     return {
         "routes": routes,
+        "has_window_plan": bool(
+            active
+            and (
+                active.snapshot.get("window")
+                or overlapping_window(user, frame["season"], frame["weeks"][0])
+            )
+        ),
         "baseline": baseline,
         "pin": pin,
         "weeks": frame["weeks"],
@@ -262,56 +258,30 @@ def save_window(request):
                 "Your forecast changed. Compare the latest paths before saving."
             )
         route = next((r for r in row.result["paths"] if digest(r) == route_hash), None)
+        if (
+            not route
+            and (saved := row.result.get("saved"))
+            and digest(saved) == route_hash
+        ):
+            active = selected_decision(request.user, frame["season"], frame["weeks"][0])
+            if active and active.fingerprint == row.result.get("saved_fingerprint"):
+                route = saved
         if not route:
             raise ValueError(
                 "The search updated. Review the latest path before saving."
             )
         baseline = row.result["baseline"]
 
-        def lineups(r):
-            return [
-                {
-                    "gameweek": w["gameweek"],
-                    "xi": w["xi"],
-                    "captain": w["captain"],
-                    "ids": w["ids"],
-                    "chip": w["chip"],
-                    "hit": w["hit"],
-                }
-                for w in r["rows"]
-            ]
-
-        chosen = {
-            "moves": [
-                dict(m, gameweek=w["gameweek"])
-                for w in route["rows"]
-                for m in w["moves"]
-            ],
-            "points": route["total"] + route["hits"],
-            "net_gain": route["gain"],
-            "hits": route["hits"],
-            "lineups": lineups(route),
-        }
-        report = {
-            "weeks": frame["weeks"],
-            "horizon": len(frame["weeks"]),
-            "model": engine.model_info(),
-            "inputs": engine.inputs(),
-            "baseline": {"lineups": lineups(baseline), "points": baseline["total"]},
-        }
-        with transaction.atomic():
-            record, _ = DecisionRecord.objects.get_or_create(
-                user=request.user,
-                fingerprint=digest([row.fingerprint, route_hash]),
-                defaults={
-                    "season": frame["season"],
-                    "team": engine.team,
-                    "gameweek": frame["weeks"][0],
-                    "snapshot": {"window": route, "chosen": chosen, "report": report},
-                },
-            )
-            activate_record(record)
-        messages.success(request, "Six-gameweek plan saved.")
+        save_path(
+            request.user,
+            frame,
+            route,
+            baseline,
+            digest([row.fingerprint, route_hash]),
+            engine.model_info(),
+            engine.inputs(),
+        )
+        messages.success(request, "Transfer and chip plan saved.")
         return redirect("rivals:decisions")
     except (
         signing.BadSignature,

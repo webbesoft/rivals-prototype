@@ -6,7 +6,7 @@
     <a class="journal-planner-link" href="{% url 'rivals:decisions' %}">Plan your next move <span aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></a>
   </div>
   {% for message in messages %}<p role="status" class="my-4">{{ message }}</p>{% endfor %}
-  <p class="text-sm text-gray-600 my-5">Follow each saved plan from forecast to final scores. Reviews use the lineups predicted when you saved it; results don't prove that a decision was good or bad.</p>
+  <p class="text-sm text-gray-600 my-5">Overlapping transfer paths share one journal entry. Each gameweek is reviewed against the lineup saved before its deadline.</p>
   <dl class="journal-overview">
     <div><dt>Saved plans</dt><dd>{{ journal_stats.total }}</dd></div>
     <div><dt>Marked as followed</dt><dd>{{ journal_stats.followed }}</dd></div>
@@ -15,11 +15,11 @@
   {% for decision in decisions %}
   <article class="app-panel journal-card bg-white border border-gray-200" aria-labelledby="decision-{{ decision.pk }}">
     <header class="journal-card-heading">
-      <div><p class="lineup-eyebrow">{{ decision.season }} · Saved {{ decision.created_at|date:"j M Y" }}</p><h2 id="decision-{{ decision.pk }}">GW{{ decision.gameweek }} <span>· {% if decision.snapshot.window %}Transfer and chip plan{% elif decision.snapshot.chosen.deferred_week %}Roll now · Buy for GW{{ decision.snapshot.chosen.deferred_week }}{% elif decision.snapshot.chosen.moves %}Transfer plan{% else %}Hold / roll{% endif %}</span></h2></div>
+      <div><p class="lineup-eyebrow">{{ decision.season }} · {% if decision.revised_at %}Updated {{ decision.revised_at|date:"j M Y" }} · Version {{ decision.snapshot.revisions|length|add:1 }}{% else %}Saved {{ decision.created_at|date:"j M Y" }}{% endif %}</p><h2 id="decision-{{ decision.pk }}">{% if decision.snapshot.window %}GW{{ decision.snapshot.window.rows.0.gameweek }}–{% with last=decision.snapshot.window.rows|last %}{{ last.gameweek }}{% endwith %}{% else %}GW{{ decision.gameweek }}{% endif %} <span>· {% if decision.snapshot.window %}Transfer and chip plan{% elif decision.snapshot.chosen.deferred_week %}Roll now · Buy for GW{{ decision.snapshot.chosen.deferred_week }}{% elif decision.snapshot.chosen.moves %}Transfer plan{% else %}Hold / roll{% endif %}</span></h2></div>
       <span class="journal-status journal-status--{{ decision.status }}">{{ decision.get_status_display }}</span>
     </header>
     <div class="journal-card-body">
-      {% if decision.snapshot.window %}{% include "partials/window_weeks.html" with rows=decision.snapshot.window.rows %}{% else %}
+      {% if decision.snapshot.window %}{% include "partials/window_weeks.html" with rows=decision.snapshot.window.rows %}{% if decision.snapshot.locked_rows %}<details class="window-disclosure"><summary>Past deadlines</summary>{% include "partials/window_weeks.html" with rows=decision.snapshot.locked_rows %}</details>{% endif %}{% else %}
       <div class="journal-moves">
         {% for move in decision.snapshot.chosen.moves %}
         <div class="journal-transfer">
@@ -33,7 +33,7 @@
       </div>
       {% endif %}
       <dl class="journal-metrics">
-        <div><dt>Forecast gain after hits</dt><dd>{% if decision.snapshot.chosen.net_gain != None %}{% if decision.snapshot.chosen.net_gain > 0 %}+{% endif %}{{ decision.snapshot.chosen.net_gain }}<small> pts</small>{% else %}<span class="journal-metric-text">Unconfirmed</span>{% endif %}</dd><dd class="journal-metric-detail">Full {{ decision.snapshot.report.horizon }}-gameweek window{% if not decision.snapshot.window %} · sensitivity {{ decision.snapshot.chosen.gain_low }} to {{ decision.snapshot.chosen.gain_high }}{% endif %}</dd></div>
+        <div><dt>Forecast gain after hits</dt><dd>{% if decision.snapshot.chosen.net_gain != None %}{% if decision.snapshot.chosen.net_gain > 0 %}+{% endif %}{{ decision.snapshot.chosen.net_gain|floatformat:1 }}<small> pts</small>{% else %}<span class="journal-metric-text">Unconfirmed</span>{% endif %}</dd><dd class="journal-metric-detail">{% if decision.snapshot.locked_rows %}Across all {{ decision.snapshot.report.horizon }} planned gameweeks{% else %}Full {{ decision.snapshot.report.horizon }}-gameweek window{% endif %}{% if not decision.snapshot.window %} · sensitivity {{ decision.snapshot.chosen.gain_low }} to {{ decision.snapshot.chosen.gain_high }}{% endif %}</dd></div>
         <div class="journal-result"><dt>Reviewed gain after hits</dt><dd>{% if decision.outcomes.weeks %}{% if decision.outcomes.net_gain != None %}{% if decision.outcomes.net_gain > 0 %}+{% endif %}{{ decision.outcomes.net_gain }}<small> pts</small>{% else %}<span class="journal-metric-text">Cost unconfirmed</span>{% endif %}{% else %}<span class="journal-metric-text">Awaiting scores</span>{% endif %}</dd><dd class="journal-metric-detail">{% if decision.outcomes.complete %}Full window reviewed{% else %}{{ decision.reviewed_count }} of {{ decision.snapshot.report.horizon }} gameweeks reviewed{% endif %}</dd></div>
         <div><dt>Transfer points cost</dt><dd>{% if decision.snapshot.chosen.hits != None %}{{ decision.snapshot.chosen.hits }}<small> pts</small>{% else %}<span class="journal-metric-text">Unconfirmed</span>{% endif %}</dd><dd class="journal-metric-detail">Deducted once from the reviewed gain.</dd></div>
       </dl>
@@ -56,9 +56,14 @@
         {% else %}<p class="journal-awaiting">The comparison will appear here once gameweek scores are final.</p>{% endif %}
         <p class="lineup-note">Compares the saved plan with holding, using fixed lineups. {% if decision.snapshot.window %}Includes the frozen chip schedule and weekly transfer hits.{% else %}Excludes chips.{% endif %} Automatic substitutions and later changes are excluded. This is not your actual team's overall gain.</p>
       </section>
-      <details class="journal-assumptions"><summary>Saved estimates and assumptions</summary><div><p>Forecast squad points: {{ decision.snapshot.chosen.points }} for this plan, versus {{ decision.snapshot.report.baseline.points }} for holding.</p>{% if decision.snapshot.chosen.unknown %}<p>Unconfirmed when saved: {{ decision.snapshot.chosen.unknown|join:", " }}.</p>{% endif %}</div></details>
-      {% if decision.team_id == user.team_id and decision.gameweek == upcoming.decision_gameweek and decision.season == upcoming.season %}<form method="post" action="{% url 'rivals:decisions.select' decision.pk %}">{% csrf_token %}<button class="app-secondary-button">Use in my outlook</button></form>{% endif %}
-      <form method="POST" action="{% url 'rivals:decisions.status' decision.pk %}" class="journal-choice">{% csrf_token %}<label for="choice-{{ decision.pk }}">What did you do?</label><select id="choice-{{ decision.pk }}" name="status"><option value="planned" {% if decision.status == 'planned' %}selected{% endif %}>Saved plan</option><option value="acted" {% if decision.status == 'acted' %}selected{% endif %}>I followed this plan</option><option value="held" {% if decision.status == 'held' %}selected{% endif %}>I kept my squad</option></select><button class="app-secondary-button" type="submit">Update choice</button></form>
+      <details class="journal-assumptions"><summary>Saved estimates and assumptions</summary><div><p>Forecast squad points: {{ decision.snapshot.chosen.points|floatformat:1 }} for this plan, versus {{ decision.snapshot.report.baseline.points|floatformat:1 }} for holding.</p>{% if decision.snapshot.chosen.unknown %}<p>Unconfirmed when saved: {{ decision.snapshot.chosen.unknown|join:", " }}.</p>{% endif %}</div></details>
+      {% if decision.available_versions %}
+      <form class="journal-choice" method="post" action="{% url 'rivals:decisions.select' decision.pk %}">{% csrf_token %}
+        {% if decision.available_versions|length > 1 %}<label for="version-{{ decision.pk }}">Saved path</label><select name="revision" id="version-{{ decision.pk }}">{% for v in decision.available_versions %}<option value="{{ v.fingerprint }}">Version {{ v.number }} · GW{{ v.first.gameweek }}–{{ v.last }} · {% include "partials/window_action.html" with first=v.first only %}{% if v.status == "acted" %} · Followed{% elif v.status == "held" %} · Kept squad{% elif v.status == "skipped" %} · Not followed{% endif %}</option>{% endfor %}</select>{% endif %}
+        <button class="app-secondary-button">Use from GW{{ upcoming.decision_gameweek }}</button>
+      </form>
+      {% elif not decision.snapshot.window and decision.team_id == user.team_id and decision.gameweek == upcoming.decision_gameweek and decision.season == upcoming.season %}<form method="post" action="{% url 'rivals:decisions.select' decision.pk %}">{% csrf_token %}<button class="app-secondary-button">Use in my outlook</button></form>{% endif %}
+      <form method="POST" action="{% url 'rivals:decisions.status' decision.pk %}" class="journal-choice">{% csrf_token %}<label for="choice-{{ decision.pk }}">What did you do?</label><select id="choice-{{ decision.pk }}" name="status"><option value="planned" {% if decision.status == 'planned' %}selected{% endif %}>Saved plan</option><option value="acted" {% if decision.status == 'acted' %}selected{% endif %}>I followed this plan</option><option value="skipped" {% if decision.status == 'skipped' %}selected{% endif %}>Not followed</option><option value="held" {% if decision.status == 'held' %}selected{% endif %}>I kept my squad</option></select><button class="app-secondary-button" type="submit">Update choice</button></form>
     </div>
   </article>
   {% empty %}

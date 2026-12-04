@@ -1020,6 +1020,7 @@ class DecisionRecord(models.Model):
         choices=[
             ("planned", "Saved plan"),
             ("acted", "Followed plan"),
+            ("skipped", "Not followed"),
             ("held", "Kept squad"),
         ],
     )

@@ -18,6 +18,7 @@ from django.views.decorators.gzip import gzip_page
 
 from rivals.forms import DecisionInputForm, LineupInputForm
 from core.rate_limits import rate_limit
+from rivals.services.saved_window import activate_record, save_path
 from rivals.services.planner_presentation import planner_pitch_weeks
 from rivals.services.ai_credentials import configured
 from rivals.models import DecisionRecord, Team, TeamPlanningInput
@@ -85,7 +86,9 @@ def outlook_context(engine, report, manual=None):
     best = report.get("best")
     recommended_weeks = None
     if best and best["key"] != option["key"]:
-        recommended_weeks = best.get("weekly") or engine.weekly_comparison(best, baseline)
+        recommended_weeks = best.get("weekly") or engine.weekly_comparison(
+            best, baseline
+        )
     ids = option["ids"]
     lineup = option["lineups"][0]
     if option.get("deferred_week"):
@@ -98,7 +101,8 @@ def outlook_context(engine, report, manual=None):
             auto_id="route_lineup_%s",
             initial_lineup=lineup,
         ),
-        "gain_weeks": option.get("weekly") or engine.weekly_comparison(option, baseline),
+        "gain_weeks": option.get("weekly")
+        or engine.weekly_comparison(option, baseline),
         "recommended_weeks": recommended_weeks,
         "outlook_route": option,
         "saved_outlook": not manual,
@@ -173,7 +177,9 @@ def lineup_preview_response(
             **(page_context or {}),
             "report": report,
             "form": DecisionInputForm(engine=engine),
-            "refresh_comparison": request.method == "POST" and form is None and not error,
+            "refresh_comparison": request.method == "POST"
+            and form is None
+            and not error,
             "planner_weeks": planner_pitch_weeks(report),
             "decision_deadline": parse_datetime(report["deadline"]),
             "lineup_form": form
@@ -546,28 +552,6 @@ def save_decision(request):
     return redirect("rivals:decisions.journal")
 
 
-def activate_record(record):
-    inputs = record.snapshot.get("report", {}).get("inputs", {})
-    planning, _ = TeamPlanningInput.objects.get_or_create(
-        user_id=record.user_id,
-        team_id=record.team_id,
-        season=record.season,
-        gameweek=record.gameweek,
-        defaults={
-            "horizon": inputs.get("horizon", 5),
-            "strategy": inputs.get("strategy", "protect"),
-            "target_league_id": inputs.get("league_id"),
-            "target_rival_id": inputs.get("rival_id"),
-        },
-    )
-    TeamPlanningInput.objects.filter(pk=planning.pk).update(active_decision=record)
-    from rivals.services.window_results import queue_window
-
-    transaction.on_commit(
-        lambda: queue_window(record.user_id, record.team_id, force=True)
-    )
-
-
 @login_required
 @require_POST
 def select_decision(request, decision_id):
@@ -576,21 +560,56 @@ def select_decision(request, decision_id):
     )
     try:
         engine = DecisionEngine(request.user).load()
-        if (record.season, record.gameweek) != (
-            engine.context["season"],
-            engine.context["decision_gameweek"],
-        ):
+        week = engine.context["decision_gameweek"]
+        if record.season != engine.context["season"]:
             raise ValueError("Choose a plan for the upcoming deadline.")
         if record.snapshot.get("window"):
             from rivals.services.window_planner import WindowPlanner, freeze_window
 
-            solver = WindowPlanner(freeze_window(engine))
-            if not solver.replay(record.snapshot["window"]["rows"]):
+            frame = freeze_window(engine)
+            selected = record.snapshot["window"]
+            revision = request.POST.get("revision", record.fingerprint)
+            if revision != record.fingerprint:
+                selected = next(
+                    (
+                        r["window"]
+                        for r in record.snapshot.get("revisions", [])
+                        if r["fingerprint"] == revision
+                    ),
+                    None,
+                )
+            if not selected or not any(r["gameweek"] == week for r in selected["rows"]):
+                raise ValueError(
+                    "Choose a saved path that covers the upcoming deadline."
+                )
+            solver = WindowPlanner(frame)
+            route = solver.replay(selected["rows"])
+            if not route:
                 raise ValueError(
                     "This plan no longer fits your squad, chips or budget."
                 )
-            activate_record(record)
+            if (
+                revision == record.fingerprint
+                and week == selected["rows"][0]["gameweek"]
+            ):
+                activate_record(record, week)
+            else:
+                baseline = solver.search(hold=True)[0]
+                updated = solver.describe(route, baseline)
+                save_path(
+                    request.user,
+                    frame,
+                    updated,
+                    solver.describe(baseline, baseline),
+                    digest([frame, updated]),
+                    engine.model_info(),
+                    engine.inputs(),
+                    resume=record,
+                )
+            messages.success(request, f"Your saved path is active from GW{week}.")
             return redirect("rivals:decisions")
+        if record.gameweek != week:
+            raise ValueError("Choose a plan for the upcoming deadline.")
         engine.prepare(engine.inputs())
         moves = [(m["out"], m["in"]) for m in record.snapshot["chosen"]["moves"]]
         if not engine.candidate(
@@ -612,11 +631,44 @@ def select_decision(request, decision_id):
 def journal(request):
     from rivals.services.gameweek_context_service import GameweekContextService
 
+    upcoming = GameweekContextService.cached()
+    week = upcoming.get("decision_gameweek")
     records = DecisionRecord.objects.filter(user=request.user)
     rows = Paginator(records, 10).get_page(request.GET.get("page"))
     for record in rows:
         record.review_weeks = journal_review_weeks(record)
         record.reviewed_count = sum(w["reviewed"] for w in record.review_weeks)
+        record.revised_at = (
+            parse_datetime(record.snapshot["saved_at"])
+            if record.snapshot.get("revisions")
+            else None
+        )
+        window = record.snapshot.get("window")
+        if (
+            window
+            and week
+            and record.team_id == request.user.team_id
+            and record.season == upcoming.get("season")
+        ):
+            versions = [
+                *record.snapshot.get("revisions", []),
+                {
+                    "fingerprint": record.fingerprint,
+                    "window": window,
+                    "status": record.status,
+                },
+            ]
+            record.available_versions = [
+                {
+                    "number": number,
+                    "fingerprint": version["fingerprint"],
+                    "status": version.get("status"),
+                    "first": version["window"]["rows"][0],
+                    "last": version["window"]["rows"][-1]["gameweek"],
+                }
+                for number, version in reversed(list(enumerate(versions, 1)))
+                if any(row["gameweek"] == week for row in version["window"]["rows"])
+            ]
     stats = records.aggregate(
         total=Count("pk"),
         followed=Count("pk", filter=Q(status="acted")),
@@ -628,7 +680,7 @@ def journal(request):
         {
             "decisions": rows,
             "journal_stats": stats,
-            "upcoming": GameweekContextService.cached(),
+            "upcoming": upcoming,
         },
     )
 
@@ -659,10 +711,39 @@ def journal_review_weeks(record):
 
 @login_required
 @require_POST
+@transaction.atomic
 def journal_status(request, decision_id):
     record = get_object_or_404(DecisionRecord, pk=decision_id, user=request.user)
     status = request.POST.get("status")
-    if status in {"planned", "acted", "held"}:
+    if status == "acted":
+        window = record.snapshot.get("window")
+        week = window["rows"][0]["gameweek"] if window else record.gameweek
+        plans = DecisionRecord.objects.filter(
+            user_id=record.user_id, team_id=record.team_id, season=record.season
+        )
+        plans.filter(
+            Q(snapshot__window__rows__0__gameweek=week)
+            | Q(snapshot__window__isnull=True, gameweek=week)
+        ).exclude(pk=record.pk).exclude(status="skipped").update(status="skipped")
+
+        # A rolling plan can also contain an earlier choice for this deadline.
+        for plan in plans.filter(
+            gameweek__lte=week,
+            snapshot__window__rows__0__gameweek__gte=week,
+            snapshot__revisions__0__isnull=False,
+        ).only("snapshot"):
+            alternatives = [
+                r
+                for r in plan.snapshot["revisions"]
+                if r["window"]["rows"][0]["gameweek"] == week
+                and r.get("status") != "skipped"
+            ]
+            if alternatives:
+                for revision in alternatives:
+                    revision["status"] = "skipped"
+                plan.save(update_fields=["snapshot"])
+
+    if status in {"planned", "acted", "held", "skipped"}:
         record.status = status
         record.save(update_fields=["status"])
     return redirect("rivals:decisions.journal")
