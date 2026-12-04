@@ -879,6 +879,28 @@ def test_free_hit_can_retain_unbuyable_player_but_cannot_buy_him_back():
     assert 1 not in solver.by_pos[1]
 
 
+def test_free_hit_beats_permanent_transfers_with_an_unpriced_reserve_keeper():
+    f = frame((19,))
+    f.update(chips=[[FREE_HIT, 2, 19]], ft=0, fpl_team_id="101", season="2026/27")
+    del f["sales"]["1"]
+    for player in f["players"].values():
+        player["scores"] = [2]
+    f["players"]["1"].update(price=55, scores=[0])
+    f["players"]["2"]["scores"] = [5]
+    f["players"]["16"]["scores"] = [10]
+    f["players"]["17"]["scores"] = [8]
+    f["players"]["18"] = {**f["players"]["2"], "club": 18, "price": 40}
+    for pid in range(19, 39):
+        f["players"][str(pid)] = {**f["players"]["8"], "club": pid}
+
+    report = compute_paths(f, {})
+    row = report["paths"][0]["rows"][0]
+    assert row["chip"] == FREE_HIT
+    assert 1 in row["ids"] and 1 not in row["xi"]
+    assert {16, 17}.issubset(row["xi"])
+    assert row["hit"] == 0 and row["points"] == 49
+
+
 def test_large_free_hit_pool_can_replace_an_owned_defender_to_fit_both_keepers():
     f = frame((18,))
     for pid in (1, 2, 3, 4):
@@ -888,12 +910,14 @@ def test_large_free_hit_pool_can_replace_an_owned_defender_to_fit_both_keepers()
     f["players"]["17"]["price"] = 51
     f["sales"] = {"3": 50}
     solver = WindowPlanner(f)
-    assert not solver.free_hit_candidates(0, ())
-    assert solver.free_hit(solver.root.squad, solver.root.discounts, 0, 0) is None
-    expected = set(f["ids"]) - {3} | {17}
-    assert (
-        set(solver.free_hit(solver.root.squad, solver.root.discounts, 1, 0)) == expected
-    )
+    expected = tuple(sorted(set(f["ids"]) - {3} | {17}))
+    assert expected in solver.free_hit_candidates(0, ())
+    # A shortlist miss must still reach the legal, affordable fallback.
+    with patch.object(solver, "fh_candidates", return_value=[]):
+        assert solver.free_hit(solver.root.squad, solver.root.discounts, 0, 0) is None
+        assert (
+            solver.free_hit(solver.root.squad, solver.root.discounts, 1, 0) == expected
+        )
     # All four at the same club are now locked until a sale price is supplied.
     f["sales"] = {}
     solver = WindowPlanner(f)

@@ -13,7 +13,7 @@ BOOST = "bboost"
 FREE_HIT = "freehit"
 CHIP_NAMES = {BOOST: "Bench Boost", FREE_HIT: "Free Hit", "": ""}
 FREE_HIT_MARGIN = 0.5
-VERSION = 4
+VERSION = 5
 
 
 def freeze_window(engine):
@@ -196,6 +196,13 @@ class WindowPlanner:
                 )
                 <= 3
             ]
+        # An unknown selling price reserves a squad place, including on the bench.
+        required = self.unknown_sales
+        required_clubs = Counter(self.players[p]["club"] for p in required)
+        if any(count > 3 for count in required_clubs.values()):
+            return []
+        open_slots = Counter(SQUAD_SHAPE)
+        open_slots.subtract(self.players[p]["pos"] for p in required)
         found = set()
         # Vary the price penalty to build affordable XIs, then buy a legal bench.
         for penalty in (
@@ -215,24 +222,29 @@ class WindowPlanner:
                 for k, pool in by_pos.items()
             }
             for d, m, f in FORMATIONS:
-                counts = Counter()
-                squad = []
+                counts = required_clubs.copy()
+                remaining = open_slots.copy()
+                squad = set(required)
 
-                def fill(pos, count, pool):
+                def fill(pos, pool, starters=None):
                     for p in pool[pos]:
-                        club = self.players[p]["club"]
-                        if count and p not in squad and counts[club] < 3:
-                            squad.append(p)
-                            counts[club] += 1
-                            count -= 1
-                        if not count:
+                        if not remaining[pos] or starters == 0:
                             break
+                        if p not in squad:
+                            club = self.players[p]["club"]
+                            if counts[club] >= 3:
+                                continue
+                            squad.add(p)
+                            counts[club] += 1
+                            remaining[pos] -= 1
+                        if starters is not None:
+                            starters -= 1
 
                 starters = {1: 1, 2: d, 3: m, 4: f}
                 for k in (4, 3, 2, 1):
-                    fill(k, starters[k], order)
-                for k, n in SQUAD_SHAPE.items():
-                    fill(k, n - starters[k], cheap)
+                    fill(k, order, starters[k])
+                for k in SQUAD_SHAPE:
+                    fill(k, cheap)
                 if len(squad) == 15:
                     found.add(tuple(sorted(squad)))
         return sorted(found)
