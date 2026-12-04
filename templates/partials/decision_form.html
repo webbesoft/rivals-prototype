@@ -2,8 +2,14 @@
   <p data-panel-status role="status" hidden class="my-4 text-sm"></p>
   {% csrf_token %}{{ form.season }}{{ form.gameweek }}{{ form.defaults_token }}{{ form.squad_confirmed }}
   {% if form.errors %}<div role="alert" class="text-danger mb-4">{{ form.non_field_errors }}{% for field in form %}{{ field.errors }}{% endfor %}</div>{% endif %}
-  <details {% if form.errors %}open{% endif %}>
-  <summary class="cursor-pointer font-bold">Adjust estimates or choose a rival</summary>
+  <section class="mb-4" data-transfer-route data-start-gameweek="{{ form.transfer_start_week }}"><h2 class="font-bold">Try your own transfer route</h2>
+    <p class="my-3 text-sm text-gray-600">Compare up to two moves at this deadline. Choose a player to sell to see buys in the same position. Leave both moves empty for automatic suggestions. This comparison assumes no chip.</p>
+    <p class="my-3 text-sm text-gray-600">Buy options show the club and expected player points difference versus Sell over <span data-transfer-window>GW{{ form.transfer_start_week }}{% if form.transfer_end_week != form.transfer_start_week %}–{{ form.transfer_end_week }}{% endif %}</span>, before captaincy and transfer hits.</p>
+    {{ form.transfer_players|json_script:"transfer-route-players" }}
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4"><label>{{ form.out_1.label }} {{ form.out_1 }}</label><label>{{ form.in_1.label }} {{ form.in_1 }}</label><label>{{ form.out_2.label }} {{ form.out_2 }}</label><label>{{ form.in_2.label }} {{ form.in_2 }}</label></div>
+  </section>
+  <section aria-label="Transfer assumptions">
+  <h3 class="font-bold">Adjust estimates or choose a rival</h3>
   <p class="my-4 text-sm text-gray-600">Change anything that differs from your FPL team. Leave the rest as it is.</p>
   <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
     <label>{{ form.free_transfers.label }}<br>{{ form.free_transfers }}</label>
@@ -20,12 +26,6 @@
       {% for row in form.squad_rows %}<div class="border border-gray-200 p-3 text-sm"><label>{{ row.player_field.label }} {{ row.player_field }}</label><label class="block mt-2">{{ row.price_field.label }} {{ row.price_field }}</label></div>{% endfor %}
     </div>
   </details>
-  </details>
-  <section class="mb-4" data-transfer-route data-start-gameweek="{{ form.transfer_start_week }}"><h2 class="font-bold">Try your own transfer route</h2>
-    <p class="my-3 text-sm text-gray-600">Compare up to two moves at this deadline. Choose a player to sell to see buys in the same position. Leave both moves empty for automatic suggestions. This comparison assumes no chip.</p>
-    <p class="my-3 text-sm text-gray-600">Buy options show the club and expected player points difference versus Sell over <span data-transfer-window>GW{{ form.transfer_start_week }}{% if form.transfer_end_week != form.transfer_start_week %}–{{ form.transfer_end_week }}{% endif %}</span>, before captaincy and transfer hits.</p>
-    {{ form.transfer_players|json_script:"transfer-route-players" }}
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4"><label>{{ form.out_1.label }} {{ form.out_1 }}</label><label>{{ form.in_1.label }} {{ form.in_1 }}</label><label>{{ form.out_2.label }} {{ form.out_2 }}</label><label>{{ form.in_2.label }} {{ form.in_2 }}</label></div>
   </section>
   <button class="app-primary-button" type="submit">Compare options</button>
 </form>

@@ -1,0 +1,661 @@
+"""Compare legal six-deadline paths using one frozen set of player forecasts."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, replace
+from functools import lru_cache
+from itertools import combinations, product
+from math import prod, comb, sqrt
+
+from .decision_engine import FORMATIONS, SQUAD_SHAPE, transfer_hit
+from .planned_lineup import replace_lineup
+
+BOOST = "bboost"
+FREE_HIT = "freehit"
+CHIP_NAMES = {BOOST: "Bench Boost", FREE_HIT: "Free Hit", "": ""}
+VERSION = 2
+
+
+def freeze_window(engine):
+    data = engine.inputs()
+    engine.prepare({**data, "horizon": 6})
+    if data["bank"] is None or data["free_transfers"] is None:
+        raise ValueError("Enter your bank and free transfers to compare full plans.")
+    rival = engine.rival_context(data, engine.evaluate(engine.ids)) or {}
+    players = {}
+    for pid, p in engine.players.items():
+        players[str(pid)] = {
+            "name": engine.name(pid),
+            "pos": p["element_type"],
+            "club": p["team"],
+            "price": p.get("now_cost", 0),
+            "risk": engine.risk[pid],
+            "buy": not p.get("removed") and p.get("status", "a") in ("a", "d"),
+            "scores": [engine.projections[pid][w] for w in engine.weeks],
+            "fixtures": [f["opponents"] for f in engine.player_fixtures[pid]],
+        }
+    usage = list(
+        engine.team.gameweek_data.filter(
+            season=engine.context["season"],
+            gameweek__lt=engine.weeks[0],
+            chip_name__in=(BOOST, FREE_HIT),
+        ).values_list("chip_name", "gameweek")
+    )
+    chips = engine.bootstrap.get("chips") or [
+        {"name": name, "start_event": start, "stop_event": end}
+        for name in (BOOST, FREE_HIT)
+        for start, end in ((1 if name == BOOST else 2, 19), (20, 38))
+    ]
+    windows = [
+        [ch["name"], ch["start_event"], ch["stop_event"]]
+        for ch in chips
+        if ch.get("name") in (BOOST, FREE_HIT)
+        and ch["start_event"] <= engine.weeks[-1]
+        and ch["stop_event"] >= engine.weeks[0]
+        and not any(
+            n == ch["name"] and ch["start_event"] <= w <= ch["stop_event"]
+            for n, w in usage
+        )
+    ]
+    return {
+        "version": VERSION,
+        "season": engine.context["season"],
+        "weeks": engine.weeks,
+        "deadline": engine.context["next_deadline"].isoformat(),
+        "model": engine.model_info()["player_model"],
+        "ids": engine.ids,
+        "bank": data["bank"],
+        "ft": data["free_transfers"],
+        "sales": data["sales"],
+        "lineup": engine.planned_lineup,
+        "rival": rival.get("ids", []),
+        "players": players,
+        "chips": windows,
+        "last_fh": max((w for n, w in usage if n == FREE_HIT), default=0),
+    }
+
+
+@dataclass(frozen=True)
+class Week:
+    moves: tuple
+    chip: str
+    squad: tuple
+    xi: tuple
+    captain: int
+    points: float
+    hit: int
+    bank: int
+    ft: int
+    chip_gain: float
+
+
+@dataclass(frozen=True)
+class Path:
+    squad: tuple
+    discounts: frozenset
+    bank: int
+    ft: int
+    used: int = 0
+    rows: tuple = ()
+    total: float = 0
+
+    def first_action(self):
+        row = self.rows[0]
+        return row.moves, row.chip
+
+
+class WindowPlanner:
+    def __init__(self, frame, *, deep=False):
+        self.frame = frame
+        self.players = {int(k): v for k, v in frame["players"].items()}
+        self.weeks = frame["weeks"]
+        self.chips = frame["chips"]
+        self.deep = deep
+        self.width = 20 if deep else 5
+        self.by_pos = {
+            pos: [
+                pid for pid, p in self.players.items() if p["pos"] == pos and p["buy"]
+            ]
+            for pos in SQUAD_SHAPE
+        }
+        self.price = {pid: p["price"] for pid, p in self.players.items()}
+        self.sale = {int(k): v for k, v in frame["sales"].items()}
+        squad = tuple(sorted(frame["ids"]))
+        self.root = Path(
+            squad,
+            frozenset(
+                p for p in squad if self.sale.get(p, self.price[p]) != self.price[p]
+            ),
+            frame["bank"],
+            frame["ft"],
+        )
+        self.scores = [
+            {pid: p["scores"][i] for pid, p in self.players.items()}
+            for i in range(len(self.weeks))
+        ]
+        # Keep memoized evaluations local to this report and bound worker memory.
+        self.line = lru_cache(maxsize=24000)(self._line)
+        self.free_hit = lru_cache(maxsize=4000)(self._free_hit)
+        self.pools = []
+        self.values = []
+        for i, scores in enumerate(self.scores):
+            value = {
+                p: (
+                    scores[p]
+                    + sum(self.players[p]["scores"][i:]) / (len(self.weeks) - i)
+                )
+                / 2
+                for p in self.players
+            }
+            self.values.append(value)
+            self.pools.append(
+                {
+                    k: sorted(ids, key=lambda p: (-value[p], p))
+                    for k, ids in self.by_pos.items()
+                }
+            )
+        self.fh_candidates = lru_cache(maxsize=128)(self.free_hit_candidates)
+
+    def _line(self, squad, i):
+        score = self.scores[i]
+        groups = defaultdict(list)
+        for p in sorted(squad, key=lambda p: (-score[p], p)):
+            groups[self.players[p]["pos"]].append(p)
+        # Minimum legal formation plus the four highest remaining outfield players.
+        xi = groups[1][:1] + groups[2][:3] + groups[3][:2] + groups[4][:1]
+        rest = groups[2][3:] + groups[3][2:] + groups[4][1:]
+        xi += sorted(rest, key=lambda p: (-score[p], p))[:4]
+        cap = max(xi, key=lambda p: (score[p], -p))
+        return (
+            tuple(xi),
+            cap,
+            sum(score[p] for p in xi) + score[cap],
+            sum(score[p] for p in squad if p not in xi),
+        )
+
+    def free_hit_candidates(self, i, retained):
+        by_pos = {k: ids.copy() for k, ids in self.by_pos.items()}
+        for pid in retained:
+            by_pos[self.players[pid]["pos"]].append(pid)
+        sizes = [comb(len(by_pos[k]), n) for k, n in SQUAD_SHAPE.items()]
+        if prod(sizes) <= 3500:
+            pools = [combinations(by_pos[k], n) for k, n in SQUAD_SHAPE.items()]
+            return [
+                tuple(sorted(p for group in groups for p in group))
+                for groups in product(*pools)
+                if max(
+                    Counter(
+                        self.players[p]["club"] for group in groups for p in group
+                    ).values()
+                )
+                <= 3
+            ]
+        found = set()
+        # Vary the price penalty to build affordable XIs, then buy a legal bench.
+        for penalty in (
+            (0, 0.025, 0.05, 0.08, 0.11, 0.16, 0.24, 0.4)
+            if self.deep
+            else (0, 0.04, 0.09, 0.17, 0.4)
+        ):
+            order = {
+                k: sorted(
+                    pool,
+                    key=lambda p: (-self.scores[i][p] + penalty * self.price[p], p),
+                )
+                for k, pool in by_pos.items()
+            }
+            cheap = {
+                k: sorted(pool, key=lambda p: (self.price[p], -self.scores[i][p], p))
+                for k, pool in by_pos.items()
+            }
+            for d, m, f in FORMATIONS:
+                counts = Counter()
+                squad = []
+
+                def fill(pos, count, pool):
+                    for p in pool[pos]:
+                        club = self.players[p]["club"]
+                        if count and p not in squad and counts[club] < 3:
+                            squad.append(p)
+                            counts[club] += 1
+                            count -= 1
+                        if not count:
+                            break
+
+                starters = {1: 1, 2: d, 3: m, 4: f}
+                for k in (4, 3, 2, 1):
+                    fill(k, starters[k], order)
+                for k, n in SQUAD_SHAPE.items():
+                    fill(k, n - starters[k], cheap)
+                if len(squad) == 15:
+                    found.add(tuple(sorted(squad)))
+        return sorted(found)
+
+    def legal_temporary_squad(self, ids):
+        return (
+            len(set(ids)) == 15
+            and Counter(self.players[p]["pos"] for p in ids) == SQUAD_SHAPE
+            and max(Counter(self.players[p]["club"] for p in ids).values()) <= 3
+        )
+
+    def _free_hit(self, squad, discounts, bank, i):
+        def cost(pid):
+            return self.sale[pid] if pid in discounts else self.price[pid]
+
+        budget = bank + sum(cost(p) for p in squad)
+        best = squad if bank >= 0 and self.legal_temporary_squad(squad) else None
+        best_score = self.line(best, i)[2] if best else float("-inf")
+        retained = tuple(p for p in squad if not self.players[p]["buy"])
+        for ids in self.fh_candidates(i, retained):
+            if sum(cost(p) for p in ids) <= budget:
+                score = self.line(ids, i)[2]
+                if score > best_score:
+                    best, best_score = ids, score
+        return best
+
+    def actions(self, path, i, pin, hold):
+        yield ()
+        if hold or pin.get("move") == "roll":
+            return
+        width = 5 if self.deep else 2
+        moves = []
+        for old in path.squad:
+            if pin.get("move") == "keep" and pin["out"] == old:
+                continue
+            pool = self.pools[i][self.players[old]["pos"]]
+            available = [p for p in pool if p not in path.squad]
+            sell = self.sale[old] if old in path.discounts else self.price[old]
+            affordable = [p for p in available if self.price[p] <= path.bank + sell]
+            picks = set(available[:width] + affordable[:width])
+            if available:
+                picks.add(
+                    min(available, key=lambda p: (self.price[p], -self.values[i][p], p))
+                )
+            if len(self.players) <= 19:
+                picks.update(available)
+            if pin.get("in") in available:
+                picks.add(pin["in"])
+            for new in sorted(picks):
+                moves.append((old, new))
+        moves.sort(key=lambda m: (self.values[i][m[0]] - self.values[i][m[1]], m))
+        exact = len(self.players) <= 19
+        singles = moves if exact else moves[: (50 if self.deep else 16)]
+        pinned = [
+            m
+            for m in moves
+            if m[1] == pin.get("in") and (not pin.get("out") or m[0] == pin["out"])
+        ]
+        for m in dict.fromkeys(singles + pinned):
+            yield (m,)
+        pairs = (
+            moves
+            if exact
+            else list(
+                dict.fromkeys(
+                    singles[: (14 if self.deep else 5)]
+                    + pinned
+                    + sorted(
+                        moves,
+                        key=lambda m: self.price[m[1]]
+                        - (
+                            self.sale[m[0]]
+                            if m[0] in path.discounts
+                            else self.price[m[0]]
+                        ),
+                    )[: (6 if self.deep else 2)]
+                )
+            )
+        )
+        for left, right in combinations(pairs, 2):
+            if left[0] != right[0] and left[1] != right[1]:
+                yield tuple(sorted((left, right)))
+
+    def transfer(self, path, moves):
+        if not moves:
+            return path
+        bank = path.bank + sum(
+            (self.sale[a] if a in path.discounts else self.price[a]) - self.price[b]
+            for a, b in moves
+        )
+        if bank < 0:
+            return None
+        swaps = dict(moves)
+        squad = tuple(sorted(swaps.get(p, p) for p in path.squad))
+        if max(Counter(self.players[p]["club"] for p in squad).values()) > 3:
+            return None
+        return replace(
+            path, squad=squad, bank=bank, discounts=path.discounts.difference(swaps)
+        )
+
+    def chips_for(self, path, i, moves, pin):
+        requested = pin.get("chip", "")
+        if requested not in (BOOST, FREE_HIT):
+            yield "", 0
+        for idx, (chip, start, end) in enumerate(self.chips):
+            if (
+                requested
+                and requested != chip
+                and not (requested == "save-boost" and chip == FREE_HIT)
+                and not (requested == "save-freehit" and chip == BOOST)
+            ):
+                continue
+            mask = 1 << idx
+            if not start <= self.weeks[i] <= end or path.used & mask:
+                continue
+            if chip == FREE_HIT:
+                if moves or pin.get("move") in ("buy", "roll"):
+                    continue
+                if (path.rows and path.rows[-1].chip == FREE_HIT) or self.frame[
+                    "last_fh"
+                ] == self.weeks[i] - 1:
+                    continue
+            yield chip, mask
+
+    def extend(self, path, i, pin, hold, forced=None, temporary=None):
+        for moves in self.actions(path, i, pin, hold) if forced is None else (forced,):
+            if pin.get("move") == "buy" and not any(
+                b == pin["in"] and (not pin.get("out") or a == pin["out"])
+                for a, b in moves
+            ):
+                continue
+            if pin.get("move") == "keep" and pin["out"] not in path.squad:
+                continue
+            state = self.transfer(path, moves)
+            if state is None:
+                continue
+            xi, cap, normal, bench = self.line(state.squad, i)
+            if i == 0 and self.frame["lineup"]:
+                line = replace_lineup(self.frame["lineup"], moves)
+                xi, cap = tuple(line["xi"]), line["captain"]
+                normal = sum(self.scores[i][p] for p in (*xi, cap))
+                bench = sum(self.scores[i][p] for p in state.squad if p not in xi)
+            for chip, mask in self.chips_for(path, i, moves, pin):
+                ids, starters, captain, points = state.squad, xi, cap, normal
+                ft = min(5, max(0, path.ft - len(moves)) + 1)
+                hit = transfer_hit(len(moves), path.ft)
+                if chip == BOOST:
+                    points += bench
+                if chip == FREE_HIT:
+                    ids = temporary or self.free_hit(
+                        state.squad, state.discounts, state.bank, i
+                    )
+                    if ids is None:
+                        continue
+                    starters, captain, points, _ = self.line(ids, i)
+                    ft = path.ft
+                row = Week(
+                    moves,
+                    chip,
+                    ids,
+                    starters,
+                    captain,
+                    points,
+                    hit,
+                    state.bank,
+                    ft,
+                    points - normal,
+                )
+                yield replace(
+                    state,
+                    rows=(*path.rows, row),
+                    ft=ft,
+                    used=path.used | mask,
+                    total=path.total + points - hit,
+                )
+
+    def estimate(self, path, i):
+        # Rank partial paths by finishing with this squad and assigning unused chips.
+        normal = []
+        bench = []
+        for j in range(i + 1, len(self.weeks)):
+            _, _, score, extra = self.line(path.squad, j)
+            normal.append(score)
+            bench.append(extra)
+        future = 0
+        opportunities = [(0, 0)]
+        for idx, (chip, start, end) in enumerate(self.chips):
+            if path.used & (1 << idx):
+                continue
+            prior = opportunities[:]
+            for offset, score in enumerate(normal):
+                j = i + 1 + offset
+                if not start <= self.weeks[j] <= end:
+                    continue
+                extra = (
+                    bench[offset]
+                    if chip == BOOST
+                    else max(0, self.fh_ceiling[j] - score)
+                )
+                opportunities.extend(
+                    (taken | 1 << j, points + extra)
+                    for taken, points in prior
+                    if not taken & (1 << j)
+                )
+            future = max(points for _, points in opportunities)
+        return path.total + sum(normal) + future
+
+    def exposure(self, path):
+        weights = Counter()
+        for i, row in enumerate(path.rows):
+            reference = self.reference[i]
+            base_ids = reference[0] + (reference[1],)
+            scoring = (row.squad if row.chip == BOOST else row.xi) + (row.captain,)
+            for p in scoring:
+                weights[p] += self.scores[i][p]
+            for p in base_ids:
+                weights[p] -= self.scores[i][p]
+        return sqrt(sum((v * self.players[p]["risk"]) ** 2 for p, v in weights.items()))
+
+    def search(self, pin=None, *, hold=False, exhaustive=False):
+        pin = pin or {}
+        self.fh_ceiling = [0.0] * len(self.weeks)
+        if any(chip == FREE_HIT for chip, _, _ in self.chips):
+            for i in range(len(self.weeks)):
+                ids = self.free_hit(
+                    self.root.squad, self.root.discounts, self.root.bank, i
+                )
+                if ids is not None:
+                    self.fh_ceiling[i] = self.line(ids, i)[2]
+        self.reference = [
+            self.line(tuple(sorted(self.frame["rival"] or self.root.squad)), i)
+            for i in range(len(self.weeks))
+        ]
+        paths = [self.root]
+        for i, w in enumerate(self.weeks):
+            constraint = pin if pin.get("week") == w or pin.get("week") == "all" else {}
+            forced = None
+            if "fixed_moves" in pin and w <= pin["week"]:
+                forced = (
+                    tuple(tuple(m) for m in pin["fixed_moves"])
+                    if w == pin["week"]
+                    else ()
+                )
+            candidates = {}
+            for path in paths:
+                for choice in self.extend(path, i, constraint, hold, forced):
+                    # Preserve the player and chip required for an explicit future choice.
+                    if isinstance(pin.get("week"), int) and w < pin["week"]:
+                        if pin.get("in") in choice.squad or (
+                            pin.get("out") and pin["out"] not in choice.squad
+                        ):
+                            continue
+                        if any(
+                            pin.get("chip") == chip
+                            and start <= pin["week"] <= end
+                            and choice.used & (1 << idx)
+                            for idx, (chip, start, end) in enumerate(self.chips)
+                        ):
+                            continue
+                    key = (
+                        choice.squad,
+                        choice.discounts,
+                        choice.ft,
+                        choice.bank,
+                        choice.used,
+                        choice.rows[-1].chip == FREE_HIT,
+                        choice.first_action(),
+                    )
+                    if key not in candidates or choice.total > candidates[key].total:
+                        candidates[key] = choice
+            if not candidates:
+                return []
+            ranked = sorted(
+                candidates.values(),
+                key=lambda p: (
+                    self.estimate(p, i),
+                    p.ft,
+                    -sum(len(r.moves) for r in p.rows),
+                ),
+                reverse=True,
+            )
+            if exhaustive or hold:
+                paths = ranked
+                continue
+            # Preserve genuinely different first actions while exploring future moves.
+            paths = ranked[: self.width]
+            first = {p.first_action() for p in paths}
+            for p in ranked:
+                if len(paths) >= self.width * 2:
+                    break
+                if p.first_action() not in first:
+                    paths.append(p)
+                    first.add(p.first_action())
+            # Keep an opportunity to use each chip before its expiry even when
+            # several similar transfer paths occupy the highest scoring slots.
+            chip_states = set()
+            for p in ranked:
+                bucket = (p.used, not any(r.moves for r in p.rows))
+                if bucket not in chip_states:
+                    chip_states.add(bucket)
+                    if p not in paths:
+                        paths.append(p)
+            chase = max(
+                ranked[: self.width * 4],
+                key=lambda p: self.estimate(p, i) + 0.25 * self.exposure(p),
+            )
+            if chase not in paths:
+                paths.append(chase)
+        return paths
+
+    def replay(self, rows):
+        """Reprice the saved weekly decisions against the current permanent squad."""
+        path = self.root
+        if [r["gameweek"] for r in rows] != self.weeks:
+            return None
+        for i, r in enumerate(rows):
+            moves = tuple((m["out"], m["in"]) for m in r["moves"])
+            if any(
+                a not in path.squad
+                or b in path.squad
+                or b not in self.players
+                or not self.players[b]["buy"]
+                or self.players[a]["pos"] != self.players[b]["pos"]
+                for a, b in moves
+            ):
+                return None
+            temporary = None
+            if r["chip"] == FREE_HIT:
+                temporary = tuple(sorted(r["ids"]))
+                if any(
+                    p not in self.players
+                    or (p not in path.squad and not self.players[p]["buy"])
+                    for p in temporary
+                ):
+                    return None
+
+                discounts = path.discounts
+
+                def cost(p):
+                    return self.sale[p] if p in discounts else self.price[p]
+
+                if sum(map(cost, temporary)) > path.bank + sum(map(cost, path.squad)):
+                    return None
+                if not self.legal_temporary_squad(temporary):
+                    return None
+            path = next(
+                self.extend(
+                    path, i, {"chip": r["chip"] or "none"}, False, moves, temporary
+                ),
+                None,
+            )
+            if path is None:
+                return None
+        return path
+
+    def describe(self, path, baseline):
+        rows = []
+        for i, (r, base) in enumerate(zip(path.rows, baseline.rows, strict=True)):
+            moves = [
+                {
+                    "out": a,
+                    "in": b,
+                    "out_name": self.players[a]["name"],
+                    "in_name": self.players[b]["name"],
+                }
+                for a, b in r.moves
+            ]
+            rows.append(
+                {
+                    "gameweek": self.weeks[i],
+                    "moves": moves,
+                    "chip": r.chip,
+                    "chip_name": CHIP_NAMES[r.chip],
+                    "ids": list(r.squad),
+                    "xi": list(r.xi),
+                    "captain": r.captain,
+                    "captain_name": self.players[r.captain]["name"],
+                    "points": r.points - r.hit,
+                    "gain": r.points - r.hit - base.points + base.hit,
+                    "hit": r.hit,
+                    "bank": r.bank / 10,
+                    "free_next": r.ft,
+                    "chip_gain": r.chip_gain,
+                    "temporary_xi": (
+                        [self.players[p]["name"] for p in r.xi]
+                        if r.chip == FREE_HIT
+                        else []
+                    ),
+                    "bench_names": (
+                        [self.players[p]["name"] for p in r.squad if p not in r.xi]
+                        if r.chip
+                        else []
+                    ),
+                }
+            )
+        return {
+            "rows": rows,
+            "chase_score": path.total + 0.25 * self.exposure(path),
+            "total": path.total,
+            "gain": path.total - baseline.total,
+            "hits": sum(r.hit for r in path.rows),
+        }
+
+    def report(self, pin=None):
+        base = self.search(hold=True)[0]
+        paths = self.search(pin)
+        if not paths:
+            return {"paths": [], "baseline": self.describe(base, base)}
+        if not pin:
+            paths.append(base)
+        paths.sort(
+            key=lambda p: (p.total, p.ft, -sum(len(r.moves) for r in p.rows)),
+            reverse=True,
+        )
+        best = paths[0]
+        choices = [("Highest projected points", best)]
+        other = next(
+            (p for p in paths if p.first_action() != best.first_action()), None
+        )
+        if other:
+            choices.append(("Different first decision", other))
+        chase = max(paths, key=lambda p: p.total + 0.25 * self.exposure(p))
+        if chase != best:
+            if other == chase:
+                choices[-1] = ("Different first decision · Chase", chase)
+            else:
+                choices.append(("Chase alternative", chase))
+        return {
+            "paths": [
+                {"label": label, **self.describe(p, base)} for label, p in choices
+            ],
+            "baseline": self.describe(base, base),
+        }

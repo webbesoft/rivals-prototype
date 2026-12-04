@@ -2,11 +2,15 @@
 {% load static %}
 <div class="rv-wrap rv-planner" data-remote-panel data-loading-message="Loading your squad forecast…" data-error-message="We couldn't load your plan. Please try again." data-timeout-message="Loading your forecast took too long. Reload this page to try again.">
   {% for message in messages %}<p role="status">{{ message }}</p>{% endfor %}
-  <header class="rv-page-heading"><div><p class="rv-eyebrow">Transfer planner</p><h1>Your next move.</h1></div><nav class="rv-page-actions"><a class="app-primary-button" href="{% url 'rivals:decisions.workspace' %}?editor=1">Build a route</a><a class="app-secondary-button" href="{% url 'rivals:decisions.journal' %}">Saved plans</a></nav></header>
+  <header class="rv-page-heading"><div><p class="rv-eyebrow">Transfer planner</p><h1>Your next move.</h1></div><nav class="rv-page-actions"><a class="app-secondary-button" href="{% url 'rivals:decisions.journal' %}">Saved plans</a></nav></header>
   <p data-panel-status role="status" hidden class="my-4 text-sm"></p>
+  {% if show_window %}{% include "partials/window_planner.html" %}{% endif %}
   <div id="decision-workspace" class="mt-5">
     {% if editor_form %}
     {% include "partials/decision_form.html" with form=editor_form %}
+    {% elif show_window and not report and not decision_error %}
+    <div hx-get="{% url 'rivals:decisions.preview' %}" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout":30000}'><p class="window-meta" role="status">Loading squad pitch and transfer controls…</p></div>
+    <noscript><a href="?lineup=1#decision-workspace">Squad pitch and transfer controls</a></noscript>
     {% else %}
     {% include "partials/decision_preview.html" %}
     {% endif %}

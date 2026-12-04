@@ -391,3 +391,97 @@ def test_return_and_source_diagnostics_only_score_observed_pairs_at_each_horizon
     )
     for method in ("venue", "team-xg", "fixture-difficulty"):
         assert stats[method]["team_goals_fdr-fallback"]["n"] == 2
+
+
+@pytest.mark.django_db
+def test_deadline_comparison_uses_same_frozen_candidates_and_checked_labels():
+    from math import sqrt
+    from statistics import mean
+    from types import SimpleNamespace
+    from rivals.services.forecast_study.report import deadline_comparison
+    from rivals.services.forecast_study.scoring import COMBINED
+
+    players = frame()["players"]
+    models = {
+        name: {str(p["id"]): i % period + p["id"] / 100 for i, p in enumerate(players)}
+        for name, period in ((REFERENCE, 7), (COMBINED, 5))
+    }
+    record = SimpleNamespace(
+        season="2026/27",
+        gameweek=11,
+        captured_at=NOW,
+        deadline=NOW + timedelta(days=1),
+        inputs={
+            "provenance": "worker-pre-deadline",
+            "promotion_policy": {"primary_top_k": 4},
+            "players": players,
+        },
+        predictions=worker.pack({"11": {"scores": models}}),
+    )
+    for late in (record.deadline, record.deadline + timedelta(seconds=1)):
+        with pytest.raises(ValueError, match="pre-deadline"):
+            deadline_comparison(
+                SimpleNamespace(**{**vars(record), "captured_at": late})
+            )
+    report = deadline_comparison(record, [1, 999])
+    assert report["status"] == "awaiting checked scores"
+    assert [(p["id"], p["actual"]) for p in report["players"]] == [(1, None)]
+
+    # Omit one selected keeper, then supply him. Player 1 is outside both XIs and top fours.
+    actual = {str(p["id"]): p["id"] - 4 for p in players if p["id"] not in (1, 2)}
+    obs = ForecastObservation.objects.create(
+        season=record.season,
+        kind="results",
+        identity="11",
+        observed_at=NOW,
+        data={"actual": actual},
+    )
+    assert deadline_comparison(record)["status"] == "awaiting checked scores"
+    actual["2"] = -2
+    obs.save()
+    report = deadline_comparison(record)
+    candidates = {6, 7, 13, 14} | {5, 10, 14, 15}
+    assert report["status"] == "final" and report["common_candidates"] == len(
+        candidates
+    )
+    for name, ids, captain in [
+        (REFERENCE, {2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14}, 14),
+        (COMBINED, {2, 3, 4, 5, 8, 9, 10, 12, 13, 14, 15}, 15),
+    ]:
+        model = report["models"][name]
+        assert set(map(int, model["xi"])) == ids and int(model["captain"]) == captain
+        errors = [models[name][str(p)] - actual[str(p)] for p in candidates]
+        assert model["candidate_rmse"] == pytest.approx(
+            sqrt(mean(e * e for e in errors))
+        )
+        assert model["candidate_mae"] == pytest.approx(mean(map(abs, errors)))
+        assert model["xi_points"] == sum(actual[str(p)] for p in ids)
+        assert model["captain_bonus"] == actual[str(captain)]
+        assert model["total"] == model["xi_points"] + model["captain_bonus"]
+
+
+@pytest.mark.django_db
+def test_deadline_command_reports_invalid_arguments_and_records():
+    from django.core.management.base import CommandError
+
+    args = {"season": "2026/27", "gameweek": 11}
+    with pytest.raises(CommandError, match=VERSION):
+        call_command("report_forecasts", **args)
+    record = GameweekForecast.objects.create(
+        **args,
+        version=VERSION,
+        captured_at=NOW,
+        deadline=NOW,
+        inputs={},
+        predictions={},
+        selections={},
+    )
+    with pytest.raises(CommandError, match="pre-deadline") as caught:
+        call_command("report_forecasts", experiment_version=VERSION, **args)
+    assert isinstance(caught.value.__cause__, ValueError)
+    record.deadline += timedelta(hours=1)
+    record.inputs = {"provenance": "worker-pre-deadline"}
+    record.save()
+    with pytest.raises(CommandError, match="11") as caught:
+        call_command("report_forecasts", experiment_version=VERSION, **args)
+    assert isinstance(caught.value.__cause__, KeyError)

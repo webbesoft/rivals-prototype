@@ -1,0 +1,20 @@
+<section class="app-panel window-planner" id="window-planner" hx-get="{% url 'rivals:decisions.window' %}{% if query %}?{{ query }}{% endif %}" hx-trigger="planning-updated from:body" hx-swap="outerHTML" aria-label="Six-gameweek transfer and chip planner">
+  <h2 class="app-section-title">Transfer and chip planner</h2>
+  {% include "partials/window_results.html" %}
+  {% if weeks %}
+  <section class="window-pins" aria-labelledby="window-pins-heading"><h3 id="window-pins-heading">Try a different decision</h3>
+    <form action="{% url 'rivals:decisions' %}" method="get" hx-get="{% url 'rivals:decisions.window' %}" hx-target="#window-planner" hx-swap="outerHTML">
+      <p>Pin a transfer, a chip decision, or both. RivalSpy can change the rest of the plan.</p>
+      <div class="window-fields">
+        <label>Deadline <select name="week">{% for w in weeks %}<option value="{{ w }}" {% if pin.week == w %}selected{% endif %}>GW{{ w }}</option>{% endfor %}<option value="all" {% if pin.week == 'all' %}selected{% endif %}>Whole window</option></select></label>
+        <label>Transfer <select name="move"><option value="">Let RivalSpy choose</option><option value="roll" {% if pin.move == 'roll' %}selected{% endif %}>Roll</option><option value="keep" {% if pin.move == 'keep' %}selected{% endif %}>Keep player</option><option value="buy" {% if pin.move == 'buy' %}selected{% endif %}>Buy player</option></select></label>
+        <label>Keep or sell <select name="out"><option value="">Any owned player</option>{% for id,name in owned %}<option value="{{ id }}" {% if pin.out == id %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+        <label>Buy <select name="in"><option value="">Choose player</option>{% for id,name in pool %}<option value="{{ id }}" {% if pin.in == id %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+        <label>Chip <select name="chip"><option value="">Let RivalSpy choose</option><option value="bboost" {% if pin.chip == 'bboost' %}selected{% endif %}>Play Bench Boost</option><option value="save-boost" {% if pin.chip == 'save-boost' %}selected{% endif %}>Save Bench Boost</option><option value="freehit" {% if pin.chip == 'freehit' %}selected{% endif %}>Play Free Hit</option><option value="save-freehit" {% if pin.chip == 'save-freehit' %}selected{% endif %}>Save Free Hit</option><option value="none" {% if pin.chip == 'none' %}selected{% endif %}>Use neither chip</option></select></label>
+      </div>
+      <button class="app-primary-button">Compare paths</button>
+      {% if pin %}<a class="app-secondary-button" href="{% url 'rivals:decisions' %}" hx-get="{% url 'rivals:decisions.window' %}" hx-target="#window-planner" hx-swap="outerHTML">Clear pins</a>{% endif %}
+    </form>
+  </section>
+  {% endif %}
+</section>

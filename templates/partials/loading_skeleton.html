@@ -15,5 +15,5 @@
   {% if kind == 'planner' or kind == 'results' %}
   <div class="skeleton-card skeleton-extra" aria-hidden="true"><span class="skeleton-line skeleton-line--title"></span><div class="skeleton-tiles"><span></span><span></span><span></span></div></div>
   {% endif %}
-  {% if kind != 'ai' %}<a class="skeleton-fallback" href="{% url 'rivals:decisions.workspace' %}">Open transfer planner</a>{% endif %}
+  {% if kind != 'ai' %}<a class="skeleton-fallback" href="{% url 'rivals:decisions' %}">Open transfer planner</a>{% endif %}
 </div>

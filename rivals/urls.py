@@ -6,6 +6,7 @@ from .views import (
     ai_views,
     dashboard_views,
     decision_views,
+    window_views,
     minileague_views,
     team_views,
 )
@@ -27,6 +28,11 @@ urlpatterns = [
     path("season-goal/", dashboard_views.rank_goal, name="rank-goal"),
     path("", dashboard_views.dashboard, name="dashboard"),
     path("decisions/", decision_views.planner, name="decisions"),
+    path("decisions/window/", window_views.window, name="decisions.window"),
+    path("decisions/overview/", window_views.overview, name="decisions.overview"),
+    path(
+        "decisions/window/save/", window_views.save_window, name="decisions.window.save"
+    ),
     path("decisions/summary/", decision_views.summary, name="decisions.summary"),
     path("decisions/workspace/", decision_views.workspace, name="decisions.workspace"),
     path(

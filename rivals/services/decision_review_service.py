@@ -44,14 +44,18 @@ def review_decisions(api=None):
                 }
             scores = live_by_week[week]
             base, selected = base_lines[week], selected_lines[week]
-            required = set(base["xi"] + selected["xi"])
+            base_scorers = base["ids"] if base.get("chip") == "bboost" else base["xi"]
+            plan_scorers = (
+                selected["ids"] if selected.get("chip") == "bboost" else selected["xi"]
+            )
+            required = set(base_scorers + plan_scorers)
             if any(scores.get(pid) is None for pid in required):
                 continue
             hold_points = (
-                sum(scores[pid] for pid in base["xi"]) + scores[base["captain"]]
+                sum(scores[pid] for pid in base_scorers) + scores[base["captain"]]
             )
             chosen_points = (
-                sum(scores[pid] for pid in selected["xi"]) + scores[selected["captain"]]
+                sum(scores[pid] for pid in plan_scorers) + scores[selected["captain"]]
             )
             weeks[str(week)] = {"hold": hold_points, "plan": chosen_points}
         if not weeks:
@@ -61,6 +65,8 @@ def review_decisions(api=None):
         purchase_week = chosen.get("deferred_week")
         cost_due = not purchase_week or max(map(int, weeks)) >= purchase_week
         cost = chosen["hits"] if cost_due else 0
+        if snapshot.get("window"):
+            cost = sum(selected_lines[int(w)]["hit"] for w in weeks)
         net = gross - cost if cost is not None else None
         record.outcomes = {
             "weeks": weeks,

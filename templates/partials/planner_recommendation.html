@@ -1,6 +1,6 @@
 <section class="app-panel planner-next mb-6" aria-labelledby="planner-next-heading">
   <header class="planner-next-heading">
-    <div><p class="rv-eyebrow">Suggested move · {{ report.horizon }} GW outlook</p><h2 id="planner-next-heading">{% if report.best.deferred_week %}Roll now · Buy for GW{{ report.best.deferred_week }} {% endif %}{% if report.best.moves %}{% for move in report.best.moves %}<span>{{ move.out_name }} <span aria-label="to">→</span> {{ move.in_name }}</span>{% endfor %}{% else %}Hold your squad{% endif %}</h2></div>
+    <div><p class="rv-eyebrow">Transfers without chips · {{ report.horizon }} GW outlook</p><h2 id="planner-next-heading">{% if report.best.deferred_week %}Roll now · Buy for GW{{ report.best.deferred_week }} {% endif %}{% if report.best.moves %}{% for move in report.best.moves %}<span>{{ move.out_name }} <span aria-label="to">→</span> {{ move.in_name }}</span>{% endfor %}{% else %}Hold your squad{% endif %}</h2></div>
     <span class="planner-hit">{% if report.best.hits %}{{ report.best.hits }}-point hit{% else %}No hit{% endif %}</span>
   </header>
   <dl class="planner-next-metrics">

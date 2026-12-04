@@ -3,7 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from rivals.models import GameweekForecast
 from rivals.services.forecast_evaluation import evaluate_models, summarise_experiments
@@ -32,6 +32,16 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--season")
+        parser.add_argument(
+            "--gameweek", type=int, help="Compare one frozen live study deadline"
+        )
+        parser.add_argument(
+            "--player",
+            type=int,
+            action="append",
+            default=[],
+            help="Include an FPL player ID in the deadline comparison",
+        )
         parser.add_argument("--export")
         parser.add_argument("--experiment-version", default=EXPERIMENT_VERSION)
         parser.add_argument("--summary", action="store_true")
@@ -44,6 +54,28 @@ class Command(BaseCommand):
             records = records.filter(season=options["season"])
         from rivals.services.forecast_study.engine import VERSION
 
+        if options["gameweek"] is not None or options["player"]:
+            if (
+                options["experiment_version"] != VERSION
+                or not options["season"]
+                or not options["gameweek"]
+                or options["export"]
+            ):
+                raise CommandError(
+                    f"A deadline comparison requires --experiment-version {VERSION}, "
+                    "--season and --gameweek, and cannot be combined with --export."
+                )
+            record = records.filter(gameweek=options["gameweek"]).first()
+            if not record:
+                raise CommandError("No frozen study forecast for this gameweek.")
+            from rivals.services.forecast_study.report import deadline_comparison
+
+            try:
+                comparison = deadline_comparison(record, options["player"])
+            except (ValueError, KeyError) as error:
+                raise CommandError(str(error)) from error
+            self.stdout.write(json.dumps(comparison, indent=2, allow_nan=False))
+            return
         if options["experiment_version"] in (VERSION, "forecast-study-v1"):
             from rivals.services.forecast_study.report import (
                 database_report,

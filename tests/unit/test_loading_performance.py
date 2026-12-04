@@ -31,7 +31,7 @@ def test_document_compression_negotiates_with_browser(client, accept_encoding):
         assert response.content == original
 
 
-def test_squad_outlook_reserves_card_space_before_request():
+def test_squad_shows_a_compact_outlook_and_loads_the_lineup_automatically():
     html = render_to_string(
         "pages/teams/squad.html",
         {
@@ -40,14 +40,17 @@ def test_squad_outlook_reserves_card_space_before_request():
         },
     )
     assert 'aria-label="Loading squad lineup"' in html
-    assert "outlook-slot" in html
-    assert "skeleton--outlook" in html
-    assert 'aria-label="Loading transfer outlook"' in html
+    assert "Projected lineup" in html and 'hx-trigger="load"' in html
+    assert "skeleton--outlook" not in html and "outlook-slot" not in html
+    assert "Review projected path" in html and "Compare paths" not in html
 
 
-def test_planner_reserves_space_for_the_transfer_comparison():
-    html = render_to_string("pages/decisions.html")
-    assert "skeleton--results" in html
+def test_planner_cold_start_waits_for_the_worker():
+    html = render_to_string(
+        "pages/decisions.html", {"show_window": True, "waiting": True}
+    )
+    assert "Preparing your first plan in the background" in html
+    assert "?results=1" not in html
 
 
 def test_ai_polling_keeps_card_skeleton_while_queued():

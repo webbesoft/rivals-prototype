@@ -9,6 +9,7 @@ from rivals.services.gameweek_context_service import GameweekContextService
 
 KINDS = {
     "context",
+    "window_plan",
     "players",
     "profile",
     "history",
@@ -46,6 +47,8 @@ def _skip_refresh(state, kind, context, now, force):
             or state.payload.get("final_gameweek") != context["latest_checked_gameweek"]
         )
     interval = 120 if kind == "context" else context.get("refresh_seconds", 1800)
+    if kind == "window_plan":
+        interval = 4 * 3600
     if kind == "squad":
         interval = 120
     if kind == "forecast_histories":

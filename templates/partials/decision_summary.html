@@ -14,7 +14,7 @@
     <div class="decision-brief-main">
       <div class="decision-recommendation">
         <div class="decision-route-heading">
-          <p class="decision-label">{% if report.best.moves %}Suggested route · {{ report.horizon }} GWs{% else %}Hold / roll{% endif %}</p>
+          <p class="decision-label">{% if report.best.moves %}Transfers without chips · {{ report.horizon }} GWs{% else %}Hold / roll{% endif %}</p>
           <span class="decision-hit">{% if report.best.hits %}{{ report.best.hits }}-point hit{% else %}No hit{% endif %}</span>
         </div>
         {% if report.best.moves %}

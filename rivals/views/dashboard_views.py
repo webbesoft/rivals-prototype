@@ -24,6 +24,7 @@ from rivals.services.refresh_service import (
     refresh_status,
 )
 from rivals.services.score_summary_service import ScoreSummaryService
+from rivals.services.window_results import window_overview
 
 logger = logging.getLogger(__name__)
 
@@ -179,6 +180,7 @@ def dashboard(request):
             "historical_week": historical_week,
             "mini_leagues": mini_leagues,
             "user_team": user_team,
+            "window_summary": window_overview(request.user, gameweek_context) if user_team else None,
             "user_projection": user_projection,
             "mini_league_projections": mini_league_projections,
             "recent_leagues": recent_leagues,

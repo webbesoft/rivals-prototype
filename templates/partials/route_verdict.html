@@ -1,7 +1,7 @@
 {% load math_filters %}
 <section class="app-panel p-5 mb-4" aria-label="Transfer route comparison">
   <h2 class="app-section-title">Compare transfer paths</h2>
-  <p class="decision-table-note">Projected points gained over holding, after transfer hits.</p>
+  <p class="decision-table-note">Normal transfers only. Projected points gained over holding, after transfer hits.</p>
   <div class="route-comparison-scroll">
     <table class="route-comparison">
       <thead><tr><th scope="col">Path</th><th scope="col">GW{{ report.gameweek }}</th>{% if report.horizon > 1 %}<th scope="col">GW{{ report.gameweek }}–{{ report.end_gameweek }}</th>{% endif %}<th scope="col">Hit</th><th scope="col">Bank left</th></tr></thead>
@@ -19,6 +19,18 @@
     <p class="route-comparison-result">{% if lead > 0 %}RivalSpy’s path projects <strong>{{ lead|floatformat:1 }} more points</strong> than your plan{% elif lead < 0 %}Your plan projects <strong>{{ outlook_route.net_gain|subtract:report.best.net_gain|floatformat:1 }} more points</strong> than RivalSpy’s path{% else %}Both paths project the same points{% endif %} over {{ report.horizon }} gameweek{{ report.horizon|pluralize }}.</p>
     {% endwith %}
   {% endif %}
+  {% if gain_weeks %}
+  <div class="window-scroll route-gain-grid" tabindex="0" role="region" aria-label="Weekly projected gains">
+    <table class="window-table">
+      <caption>Weekly gain vs holding, after hits</caption>
+      <thead><tr><th scope="col">Path</th>{% for w in gain_weeks %}<th class="num" scope="col">GW{{ w.gameweek }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        <tr><th scope="row">{% if saved_outlook %}Saved plan{% else %}Your route{% endif %}</th>{% for w in gain_weeks %}<td class="num">{{ w.net_gain|stringformat:"+.1f"|default:"—" }}</td>{% endfor %}</tr>
+        {% if outlook_route.key != report.best.key and recommended_weeks %}<tr><th scope="row">RivalSpy</th>{% for w in recommended_weeks %}<td class="num">{{ w.net_gain|stringformat:"+.1f"|default:"—" }}</td>{% endfor %}</tr>{% endif %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
   {% if outlook_route.moves %}
     <div class="mt-4 flex flex-wrap gap-3">
       {% for move in outlook_route.moves %}
@@ -28,7 +40,7 @@
       {% endfor %}
     </div>
   {% endif %}
-  {% if outlook_route.moves %}<div class="gain-weeks" aria-label="Weekly projected gain over holding after hits">{% for week in gain_weeks %}<div><small>GW{{ week.gameweek }}</small><span class="weekly-bar"><i style="width:{{ week.width }}%" {% if week.net_gain < 0 %}class="loss"{% endif %}></i></span><strong>{% if week.net_gain > 0 %}+{% endif %}{{ week.net_gain|floatformat:1|default:"—" }}</strong></div>{% endfor %}</div>{% endif %}
+
   {% if outlook_route.unknown %}<p>{{ outlook_route.unknown|join:" · " }}{% if "Confirm selling prices" in outlook_route.unknown %} · Bank is an upper bound{% endif %}</p>{% endif %}
   {% if outlook_route.save_token and not saved_outlook %}<form method="post" action="{% url 'rivals:decisions.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ outlook_route.save_token }}"><button class="app-primary-button">Save this plan</button></form>{% endif %}
 </section>

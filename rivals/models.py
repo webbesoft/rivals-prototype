@@ -6,7 +6,6 @@ from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 
-
 if TYPE_CHECKING:
     from django.db.models.manager import RelatedManager
 
@@ -1148,5 +1147,26 @@ class ForecastObservation(models.Model):
         indexes = [
             models.Index(
                 fields=["season", "kind", "observed_at"], name="forecast_observed_at"
+            )
+        ]
+
+
+class WindowSearch(models.Model):
+    """A quick or worker-published result for immutable planning inputs."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    team = models.ForeignKey(Team, on_delete=models.CASCADE)
+    fingerprint = models.CharField(max_length=64)
+    deadline = models.DateTimeField(db_index=True)
+    frame = models.JSONField(default=dict)
+    prepared_at = models.DateTimeField(null=True, db_index=True)
+    pin = models.JSONField(default=dict)
+    result = models.JSONField(default=dict)
+    complete = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "team", "fingerprint"], name="unique_window_search"
             )
         ]

@@ -1,0 +1,709 @@
+from itertools import combinations
+from unittest.mock import patch
+
+import pytest
+from django.urls import reverse
+
+from rivals.models import DecisionRecord, WindowSearch
+from rivals.services.window_planner import WindowPlanner, BOOST, FREE_HIT
+from rivals.tasks import deepen_window_search
+from rivals.views.window_views import read_pin
+from tests.unit.test_decision_engine import manager, api, isolated
+from tests.unit.test_manager_workspace import login
+
+
+def frame(weeks=(17, 18, 19)):
+    positions = [1, 1] + [2] * 5 + [3] * 5 + [4] * 3 + [3, 2]
+    players = {}
+    for pid, pos in enumerate(positions, 1):
+        players[str(pid)] = {
+            "pos": pos,
+            "club": pid,
+            "name": f"P{pid}",
+            "price": 50,
+            "buy": True,
+            "scores": [1 + (pid * w) % 7 for w in weeks],
+            "fixtures": [["A (H)"] for w in weeks],
+            "risk": 0.3,
+        }
+    return {
+        "weeks": list(weeks),
+        "players": players,
+        "ids": list(range(1, 16)),
+        "sales": {str(p): 50 for p in range(1, 16)},
+        "ft": 1,
+        "bank": 0,
+        "chips": [[BOOST, 1, 19], [FREE_HIT, 2, 19]],
+        "last_fh": 0,
+        "lineup": {},
+        "rival": [],
+    }
+
+
+def oracle(f):
+    """Independently enumerate every permanent squad, chip and legal starting XI."""
+    from functools import lru_cache
+
+    ids = set(map(int, f["players"]))
+    squads = []
+    root = frozenset(f["ids"])
+    for m in list(range(8, 13)) + [16]:
+        for d in list(range(3, 8)) + [17]:
+            squads.append(frozenset(ids - {m, d}))
+
+    @lru_cache(None)
+    def score(squad, i, boost):
+        pts = lambda p: f["players"][str(p)]["scores"][i]
+        legal = []
+        for xi in combinations(squad, 11):
+            pos = [f["players"][str(p)]["pos"] for p in xi]
+            if (
+                pos.count(1) == 1
+                and pos.count(2) >= 3
+                and pos.count(3) >= 2
+                and pos.count(4) >= 1
+            ):
+                legal.append(sum(map(pts, squad if boost else xi)) + max(map(pts, xi)))
+        return max(legal)
+
+    @lru_cache(None)
+    def solve(i, squad, ft, boost, fh, prior_fh):
+        if i == len(f["weeks"]):
+            return 0
+        best = 0
+        if fh and not prior_fh:
+            best = max(score(temp, i, False) for temp in squads) + solve(
+                i + 1, squad, ft, boost, False, True
+            )
+        for new in squads:
+            transfers = len(new - squad)
+            hit = 4 * max(0, transfers - ft)
+            after = min(5, max(0, ft - transfers) + 1)
+            for use in (False, True) if boost else (False,):
+                best = max(
+                    best,
+                    score(new, i, use)
+                    - hit
+                    + solve(i + 1, new, after, boost and not use, fh, False),
+                )
+        return best
+
+    return solve(0, root, f["ft"], True, True, False)
+
+
+def test_small_pool_matches_all_legal_paths_and_weekly_totals():
+    f = frame((18, 19))
+    planner = WindowPlanner(f, deep=True)
+    result = planner.report()
+    assert result["paths"][0]["total"] == oracle(f)
+    assert planner.search(exhaustive=True)[0].total == oracle(f)
+    for route in result["paths"]:
+        assert route["total"] == sum(w["points"] for w in route["rows"])
+        assert route["gain"] == sum(w["gain"] for w in route["rows"])
+        assert planner.replay(route["rows"]).total == route["total"]
+
+
+def test_split_free_moves_and_better_later_bench_boost():
+    f = frame()
+    for p in f["players"].values():
+        p["scores"] = [1, 2, 4]
+    f["players"]["16"]["scores"] = [2, 5, 8]
+    f["players"]["17"]["scores"] = [2, 5, 8]
+    f["chips"] = [[BOOST, 1, 19]]
+    r = WindowPlanner(f, deep=True).report()["paths"][0]
+    assert [len(w["moves"]) for w in r["rows"]][:2] == [1, 1]
+    assert r["rows"][-1]["chip"] == BOOST and r["hits"] == 0
+
+
+def test_wait_beats_buying_and_one_week_punt_with_exit_cost():
+    f = frame()
+    for p in f["players"].values():
+        p["scores"] = [4, 4, 4]
+    f["chips"] = [[BOOST, 17, 17]]
+    # Two transfers next week have equal opening value if we wait. The pair costs four this week.
+    f["players"]["16"]["scores"] = [0, 9, 9]
+    f["players"]["17"]["scores"] = [0, 9, 9]
+    planner = WindowPlanner(f, deep=True)
+    best = planner.report()["paths"][0]
+    assert not best["rows"][0]["moves"] and len(best["rows"][1]["moves"]) == 2
+    f["players"]["16"]["scores"] = [6, 0, 0]
+    f["players"]["8"]["scores"] = [4, 12, 12]
+    f["players"]["1"]["scores"] = [15, 15, 15]
+    # The punt wins GW17 but loses at later deadlines unless we spend a transfer undoing it.
+    planner = WindowPlanner(f, deep=True)
+    fixed = planner.report({"week": 17, "move": "buy", "in": 16, "out": 8})["paths"][0]
+    best = planner.report()["paths"][0]
+    hold = planner.report()["baseline"]
+    assert fixed["rows"][0]["points"] > hold["rows"][0]["points"]
+    assert fixed["total"] < best["total"]
+
+
+def test_fh_restore_sale_basis_expiry_and_unaffordable_players():
+    f = frame((19, 20, 21))
+    f["chips"] = [[FREE_HIT, 2, 19], [FREE_HIT, 20, 38]]
+    f["players"]["16"]["scores"] = [50, 50, 50]
+    f["players"]["16"]["price"] = 51
+    f["sales"]["12"] = 46
+    solver = WindowPlanner(f, deep=True)
+    paths = solver.search({"week": 19, "chip": FREE_HIT})
+    assert paths
+    for path in paths:
+        first, next_week = path.rows[:2]
+        assert first.ft == f["ft"] and first.bank == 0 and first.hit == 0
+        assert 16 not in first.squad and next_week.chip != FREE_HIT
+        if not next_week.moves:
+            assert set(next_week.squad) == set(f["ids"])
+    f["last_fh"] = 18
+    assert not WindowPlanner(f).report({"week": 19, "chip": FREE_HIT})["paths"]
+    f["last_fh"] = 0
+    assert all(
+        w["chip"] != FREE_HIT
+        for w in WindowPlanner(f).report({"week": "all", "chip": "save-freehit"})[
+            "paths"
+        ][0]["rows"]
+    )
+
+
+def test_price_repurchase_and_frozen_weekly_squad_validity():
+    f = frame()
+    f["bank"] = 10
+    f["sales"]["8"] = 46
+    solver = WindowPlanner(f)
+    sold = solver.transfer(solver.root, ((8, 16),))
+    assert sold.bank == 6
+    back = solver.transfer(sold, ((16, 8),))
+    assert back.bank == 6 and 8 not in back.discounts
+    assert solver.transfer(back, ((8, 16),)).bank == 6
+    f["players"]["16"]["pos"] = 2
+    assert not WindowPlanner(f).replay(
+        [
+            {"moves": [{"in": 16, "out": 8}], "gameweek": w, "chip": ""}
+            for w in f["weeks"]
+        ]
+    )
+
+
+def test_saved_lineup_chip_and_both_pins():
+    f = frame()
+    xi = [1, 3, 4, 5, 8, 9, 10, 11, 13, 14, 15]
+    f["lineup"] = {"xi": xi, "captain": 8, "vice": 1}
+    p = WindowPlanner(f)
+    pin = read_pin({"week": "17", "move": "keep", "out": "8", "chip": "save-boost"}, f)
+    r = p.report(pin)["paths"][0]
+    assert 8 in r["rows"][0]["ids"] and r["rows"][0]["chip"] != BOOST
+    row = p.report({"week": 17, "move": "buy", "out": 8, "in": 16, "chip": BOOST})[
+        "paths"
+    ][0]["rows"][0]
+    assert row["captain"] == 16 and 16 in row["xi"]
+    assert (
+        row["points"]
+        == sum(f["players"][str(pid)]["scores"][0] for pid in row["ids"] + [16])
+        - row["hit"]
+    )
+    with pytest.raises(ValueError):
+        read_pin({"move": "buy", "out": "8", "in": "17"}, f)
+    with pytest.raises(ValueError):
+        read_pin({"week": "all", "chip": BOOST}, f)
+
+
+@pytest.fixture
+def current_history(manager, api):
+    from rivals.models import GameweekData
+
+    row = GameweekData.objects.create(team=manager.team, season="2026/27", gameweek=10)
+    api.fetch_team_history.return_value = {"current": [{"event": 10}], "chips": []}
+    return row
+
+
+def test_worker_publication_pin_save_and_stale_inputs(
+    client, manager, api, current_history
+):
+    from django.utils import timezone
+    from rivals.models import SyncState
+    from rivals.tasks import refresh_resource
+    from rivals.services.window_results import published, queue_window
+    from datetime import timedelta
+
+    login(client, manager)
+    SyncState.objects.create(
+        key="context",
+        kind="context",
+        last_success_at=timezone.now(),
+        payload={"events": api.fetch_bootstrap_static.return_value["events"]},
+    )
+    url = reverse("rivals:decisions.window")
+    key = f"window_plan:{manager.pk}"
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        with patch.object(
+            WindowPlanner, "report", side_effect=AssertionError("page ran search")
+        ):
+            assert client.get(url).context["waiting"]
+            assert client.get(url).context["waiting"]
+        state = SyncState.objects.get(key=key)
+        assert state.generation == 1
+        refresh_resource.now(key, state.generation)
+        base = published(manager)
+        assert base and base.complete
+        with patch(
+            "rivals.services.window_results.DecisionEngine.load",
+            side_effect=AssertionError("page loaded engine"),
+        ):
+            for endpoint in (url, reverse("rivals:decisions")):
+                response = client.get(endpoint)
+                assert (
+                    b"Weekly transfers and chips" in response.content
+                    and b"Calculated" in response.content
+                )
+                assert not response.context["pending"]
+            for page, heading in (
+                (reverse("rivals:dashboard"), "Transfer outlook"),
+                (
+                    reverse("rivals:teams.show", args=[manager.team_id]),
+                    "Projected lineup",
+                ),
+                (reverse("rivals:decisions.overview"), "Transfer outlook"),
+            ):
+                response = client.get(page)
+                html = response.content.decode()
+                assert heading in html and 'class="plan-overview-link"' in html
+                assert (
+                    "Weekly transfers and chips" not in html
+                    and "Compare paths" not in html
+                )
+                assert reverse("rivals:decisions.window") not in html
+                summary = response.context["window_summary"]
+                assert summary["first"] == base.result["paths"][0]["rows"][0]
+                assert summary["gain"] == base.result["paths"][0]["gain"]
+            assert not queue_window(manager.pk, manager.team_id)
+            assert client.get(
+                url, {"move": "keep", "out": 1, "chip": "save-boost"}
+            ).context["pin_pending"]
+        row = WindowSearch.objects.exclude(pin={}).get()
+        deepen_window_search.now(row.pk, base.pk)
+        pinned = client.get(url, {"move": "keep", "out": 1, "chip": "save-boost"})
+        assert pinned.context["routes"][0]["label"] == "Your pinned decision"
+        token = pinned.context["routes"][0]["token"]
+        assert (
+            client.post(
+                reverse("rivals:decisions.window.save"), {"choice": token}
+            ).status_code
+            == 302
+        )
+        saved = DecisionRecord.objects.get()
+        assert saved.snapshot["window"]["total"] == pinned.context["routes"][0]["total"]
+        assert any(
+            r["label"].startswith("Your saved plan")
+            for r in client.get(url).context["routes"]
+        )
+        assert (
+            client.post(reverse("rivals:decisions.select", args=[saved.pk])).status_code
+            == 302
+        )
+        api.fetch_bootstrap_static.return_value["elements"][0]["now_cost"] += 1
+        assert (
+            client.post(
+                reverse("rivals:decisions.window.save"), {"choice": token}
+            ).status_code
+            == 400
+        )
+        queue_window(manager.pk, manager.team_id, force=True)
+        state.refresh_from_db()
+        assert state.status == "queued" and state.generation > 1
+        with patch(
+            "rivals.services.window_results.compute_paths",
+            side_effect=RuntimeError("worker failed"),
+        ) as search:
+            refresh_resource.now(key, state.generation)
+        search.assert_called_once()
+        state.refresh_from_db()
+        assert state.status == "error" and state.failures == 1
+        failed = client.get(url)
+        assert (
+            failed.context["retrying"]
+            and failed.context["routes"][0]["total"] == base.result["paths"][0]["total"]
+        )
+        state.refresh_from_db()
+        state.last_success_at = timezone.now() - timedelta(hours=4)
+        state.next_attempt_at = None
+        state.save()
+        assert queue_window(manager.pk, manager.team_id)
+        state.refresh_from_db()
+        refresh_resource.now(key, state.generation)
+        assert published(manager).pk != base.pk
+        assert client.get(
+            url, {"move": "keep", "out": 1, "chip": "save-boost"}
+        ).context["pin_pending"]
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"move": "wildcard"},
+        {"chip": "invalid"},
+        {"week": 20, "move": "roll"},
+        {"move": "keep", "out": "0"},
+        {"move": "buy", "in": "1"},
+        {"week": "all", "move": "roll"},
+    ],
+)
+def test_invalid_pins(params):
+    with pytest.raises(ValueError):
+        read_pin(params, frame())
+
+
+def test_replay_checks_every_free_hit_player_and_purchase_week():
+    f = frame((19,))
+    planner = WindowPlanner(f)
+    row = planner.report({"week": 19, "chip": FREE_HIT})["paths"][0]["rows"][0]
+    assert planner.replay([row])
+    assert not planner.replay([])
+    assert not planner.replay([{**row, "ids": [-1, *row["ids"][1:]]}])
+    assert not planner.replay([{**row, "ids": row["ids"][1:]}])
+    temp = list(f["ids"])
+    temp[temp.index(8)] = 16
+    f["players"]["16"]["price"] = 61
+    assert not WindowPlanner(f).replay([{**row, "ids": temp}])
+    f["players"]["16"]["price"] = 50
+    for p in [1, 2, 3, 16]:
+        f["players"][str(p)]["club"] = 1
+    assert not WindowPlanner(f).replay([{**row, "ids": temp}])
+    f["chips"] = []
+    assert not WindowPlanner(f).replay([{**row, "ids": f["ids"]}])
+
+
+def test_legacy_saved_plan_and_worker_update_use_same_deadlines(
+    manager, api, current_history
+):
+    from rivals.services.window_results import compute_window, published
+    from rivals.views.decision_views import activate_record
+    from rivals.tasks import refresh_resource
+    from django.core import signing
+    from django.test import RequestFactory
+    from rivals.views.window_views import window, save_window
+    from rivals.models import TeamPlanningInput
+
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        decision = DecisionRecord.objects.create(
+            user=manager,
+            team=manager.team,
+            season="2026/27",
+            gameweek=11,
+            fingerprint="legacy",
+            snapshot={
+                "chosen": {"deferred_week": 12, "moves": [{"out": 8, "in": 18}]},
+                "report": {},
+            },
+        )
+        activate_record(decision)
+        compute_window(manager.pk, lambda: None)
+        base = published(manager)
+        assert base.result["saved_id"] == decision.pk
+        assert not base.result["saved"]["rows"][0]["moves"]
+        assert base.result["saved"]["rows"][1]["moves"][0]["in"] == 18
+        decision.snapshot["window"] = base.result["saved"]
+        decision.save()
+        compute_window(manager.pk, lambda: None)
+        assert published(manager).result["saved"]["rows"][1]["moves"][0]["in"] == 18
+        from copy import deepcopy
+
+        archived = deepcopy(decision.snapshot["window"])
+        archived["rows"][1]["moves"][0].update({"in": 999, "in_name": "Former player"})
+        previous = DecisionRecord.objects.create(
+            user=manager,
+            team=manager.team,
+            season="2026/27",
+            gameweek=11,
+            fingerprint="older-frame",
+            snapshot={"window": archived},
+        )
+        activate_record(previous)
+        request = RequestFactory().get("/decisions/window/")
+        request.user = manager
+        response = window(request)
+        assert response.status_code == 200 and b"Your saved plan" in response.content
+        assert b"Former player" in response.content
+        activate_record(decision)
+        api.fetch_bootstrap_static.return_value["elements"][17]["removed"] = True
+        compute_window(manager.pk, lambda: None)
+        assert "saved" not in published(manager).result
+        request = RequestFactory().get("/decisions/window/", {"chip": "fake"})
+        request.user = manager
+        assert b"Choose a listed" in window(request).content
+        request = RequestFactory().get("/decisions/window/")
+        request.user = manager
+        assert b"no longer fits" in window(request).content
+        for token in [
+            signing.dumps([manager.pk + 1, base.pk, "0"], salt="window-plan"),
+            signing.dumps(
+                [manager.pk, published(manager).pk, "wrong"], salt="window-plan"
+            ),
+            "bad",
+        ]:
+            req = RequestFactory().post("/decisions/window/save/", {"choice": token})
+            req.user = manager
+            assert save_window(req).status_code == 400
+        assert compute_window(manager.pk + 100, lambda: None) == {}
+
+
+def test_review_includes_boost_and_hits_only_in_reviewed_weeks(manager, api):
+    from rivals.services.decision_review_service import review_decisions
+
+    events = api.fetch_bootstrap_static.return_value["events"]
+    for week in (11, 12):
+        week_data = next(e for e in events if e["id"] == week)
+        week_data.update(finished=True, data_checked=(week == 11))
+    api.fetch_gameweek_live.return_value = {
+        "elements": [{"id": p, "stats": {"total_points": 1}} for p in range(1, 16)]
+    }
+    xi = [1, *range(3, 13)]
+
+    def line(w, chip, hit):
+        return {
+            "gameweek": w,
+            "chip": chip,
+            "ids": list(range(1, 16)),
+            "xi": xi,
+            "captain": 1,
+            "hit": hit,
+        }
+
+    obj = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=11,
+        fingerprint="chip-review",
+        snapshot={
+            "window": {"rows": [1, 2]},
+            "report": {
+                "weeks": [11, 12],
+                "baseline": {"lineups": [line(11, "", 0), line(12, BOOST, 0)]},
+            },
+            "chosen": {
+                "lineups": [line(11, BOOST, 0), line(12, "", 4)],
+                "hits": 4,
+                "net_gain": 0,
+            },
+        },
+    )
+    assert review_decisions(api) == 1
+    obj.refresh_from_db()
+    assert obj.outcomes["net_gain"] == 4 and not obj.outcomes["complete"]
+    next(e for e in events if e["id"] == 12)["data_checked"] = True
+    assert review_decisions(api) == 1
+    obj.refresh_from_db()
+    assert obj.outcomes["net_gain"] == -4 and obj.outcomes["complete"]
+
+
+def test_overview_serves_latest_until_deadline_and_polls_only_during_season(
+    manager, client
+):
+    from datetime import timedelta
+    from django.utils import timezone
+    from rivals.services.window_results import window_overview
+
+    now = timezone.now()
+    context = {"decision_gameweek": 14}
+    first = {
+        "gameweek": 14,
+        "chip": "",
+        "moves": [],
+        "captain_name": "Captain",
+        "points": 50,
+    }
+    row = WindowSearch.objects.create(
+        user=manager,
+        team=manager.team,
+        fingerprint="published",
+        prepared_at=now - timedelta(hours=5),
+        deadline=now + timedelta(days=1),
+        frame={"weeks": [14, 15]},
+        complete=True,
+        result={"paths": [{"rows": [first], "gain": 0.0}]},
+    )
+    login(client, manager)
+    with patch("rivals.services.window_results.queue_window") as enqueue:
+        summary = window_overview(manager, context)
+        assert summary["first"] == first and summary["gain"] == 0
+        enqueue.assert_called_once_with(manager.pk, manager.team_id, context)
+        WindowSearch.objects.filter(pk=row.pk).update(prepared_at=now)
+        html = client.get(
+            reverse("rivals:decisions.overview"), {"surface": "squad"}
+        ).content.decode()
+        assert "Captain to captain" in html and "50.0 projected team points" in html
+        assert "load delay:" not in html
+        enqueue.assert_called_once()
+        WindowSearch.objects.filter(pk=row.pk).update(deadline=now)
+        assert window_overview(manager, context) == {"waiting": True}
+        assert window_overview(manager, {"decision_gameweek": None}) is None
+        assert enqueue.call_count == 2
+
+
+def test_free_hit_can_retain_unbuyable_player_but_cannot_buy_him_back():
+    f = frame((18,))
+    f["players"]["1"].update(buy=False, scores=[25])
+    f["players"]["16"]["scores"] = [30]
+    f["players"]["18"] = {**f["players"]["2"], "club": 18, "scores": [1]}
+    solver = WindowPlanner(f)
+    original = solver.root
+    temp = solver.free_hit(original.squad, original.discounts, original.bank, 0)
+    assert {1, 16} <= set(temp)
+    sold = solver.transfer(original, [(1, 18)])
+    temp = solver.free_hit(sold.squad, sold.discounts, sold.bank, 0)
+    assert 1 not in temp
+    assert 1 not in solver.by_pos[1]
+
+
+def test_free_hit_cannot_keep_an_illegal_club_allocation():
+    f = frame((18,))
+    for pid in (1, 2, 3, 4):
+        f["players"][str(pid)]["club"] = 1
+    for pid in (16, 17):
+        f["players"][str(pid)]["price"] = 150
+    solver = WindowPlanner(f)
+    assert not solver.search({"week": 18, "chip": FREE_HIT})
+    assert solver.search({"week": 18, "chip": "none"}, hold=True)
+    f["players"]["17"]["price"] = 50
+    f["players"]["17"]["scores"] = [0]
+    row = WindowPlanner(f).search({"week": 18, "chip": FREE_HIT})[0].rows[0]
+    assert 17 in row.squad
+
+
+def test_publication_waits_for_rollover_history_then_restores_permanent_inputs(
+    manager, api, current_history
+):
+    from rivals.models import GameweekData, SquadHistory, TeamPlanningInput, Transfer
+    from rivals.services.decision_engine import DecisionUnavailable
+    from rivals.services.window_results import compute_window, published
+
+    season = current_history.season
+    prior = list(manager.team.squad_histories.all())
+    for pick in prior:
+        pick.pk = None
+        pick.gameweek = 9
+    SquadHistory.objects.bulk_create(prior)
+    manager.team.squad_histories.filter(gameweek=10, player_fpl_id=8).update(
+        player_fpl_id=18
+    )
+    GameweekData.objects.create(team=manager.team, gameweek=9, season=season, bank=20)
+    TeamPlanningInput.objects.create(
+        user=manager,
+        team=manager.team,
+        season=season,
+        gameweek=10,
+        squad_ids=[18 if p == 8 else p for p in range(1, 16)],
+        selling_prices={"8": 30},
+        planned_lineup={"captain": 18},
+    )
+    # A club change leaves four permanent players at one club. Holding remains possible.
+    api.fetch_bootstrap_static.return_value["elements"][3]["team"] = 1
+    current_history.delete()
+    api.fetch_team_history.return_value = {"current": [{"event": 9}], "chips": []}
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        with (
+            pytest.raises(DecisionUnavailable),
+            patch(
+                "rivals.services.window_results.compute_paths",
+                side_effect=AssertionError("search ran before chip history"),
+            ) as search,
+        ):
+            compute_window(manager.pk, lambda: None)
+        search.assert_not_called()
+        assert published(manager) is None
+        api.fetch_team_history.return_value = {
+            "current": [{"event": 10}],
+            "chips": [{"event": 10, "name": "freehit"}],
+        }
+        gw = GameweekData.objects.create(
+            team=manager.team, season=season, gameweek=10, bank=0
+        )
+        with pytest.raises(DecisionUnavailable):
+            compute_window(manager.pk, lambda: None)
+        gw.chip_name = "freehit"
+        gw.save()
+        Transfer.objects.create(
+            team=manager.team,
+            season=season,
+            gameweek=10,
+            player_in_fpl_id=8,
+            player_in_cost=30,
+        )
+        compute_window(manager.pk, lambda: None)
+        frozen = published(manager).frame
+        assert 8 in frozen["ids"] and 18 not in frozen["ids"]
+        assert frozen["bank"] == 20 and frozen["last_fh"] == 10
+        assert frozen["sales"]["8"] == 50 and "18" not in frozen["sales"]
+        assert not frozen["lineup"]
+
+
+def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager):
+    from datetime import timedelta
+    from background_task.models import Task
+    from django.utils import timezone
+    from rivals.services.window_results import request_pin, search_key
+
+    now = timezone.now()
+    f = frame((18,))
+    base = WindowSearch.objects.create(
+        user=manager,
+        team=manager.team,
+        fingerprint=search_key(f, {}),
+        frame=f,
+        deadline=now + timedelta(days=1),
+        complete=True,
+        prepared_at=now,
+    )
+    pin = {"week": 18, "chip": BOOST}
+    row = request_pin(base, pin)
+    jobs = Task.objects.get_task(deepen_window_search.name, args=(row.pk, base.pk))
+    jobs.update(locked_at=now)
+    request_pin(base, pin)
+    assert jobs.count() == 1
+    jobs.delete()
+    request_pin(base, pin)
+    assert jobs.count() == 1
+    WindowSearch.objects.create(
+        user=manager,
+        team=manager.team,
+        fingerprint="other",
+        frame={**f, "bank": 5},
+        deadline=base.deadline,
+        complete=True,
+        prepared_at=now,
+    )
+    deepen_window_search.now(row.pk, base.pk)
+    row.refresh_from_db()
+    assert row.complete and row.result["paths"][0]["rows"][0]["chip"] == BOOST
+
+
+def test_edit_between_publication_and_success_requests_refresh(
+    manager, api, current_history
+):
+    from datetime import timedelta
+    from django.utils import timezone
+    from rivals.models import TeamPlanningInput, SyncState
+    from rivals.services.window_results import compute_window, queue_window
+    from rivals.services.gameweek_context_service import GameweekContextService
+
+    ctx = GameweekContextService.derive(
+        api.fetch_bootstrap_static.return_value["events"]
+    )
+    settings = TeamPlanningInput.objects.create(
+        user=manager, team=manager.team, season=ctx["season"], gameweek=11
+    )
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        payload = compute_window(manager.pk, lambda: None)
+    success_at = timezone.now() + timedelta(seconds=2)
+    SyncState.objects.create(
+        key=f"window_plan:{manager.pk}",
+        kind="window_plan",
+        object_id=manager.pk,
+        last_success_at=success_at,
+        status="ok",
+        payload={**payload, "stamp": "2026/27:10"},
+    )
+    assert not queue_window(manager.pk, manager.team_id, ctx)
+    TeamPlanningInput.objects.filter(pk=settings.pk).update(
+        bank=10, updated_at=success_at - timedelta(seconds=1)
+    )
+    assert queue_window(manager.pk, manager.team_id, ctx)

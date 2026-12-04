@@ -68,7 +68,7 @@ def outlook_context(engine, report, manual=None):
     saved = engine.saved.active_decision if engine.saved else None
     option = manual
     if not option:
-        if not saved:
+        if not saved or saved.snapshot.get("window"):
             return {}
         chosen = saved.snapshot.get("chosen", {})
         moves = [(move["out"], move["in"]) for move in chosen.get("moves", [])]
@@ -81,10 +81,11 @@ def outlook_context(engine, report, manual=None):
             return {
                 "route_warning": "Your saved route no longer fits the current squad or budget. Revise it in the planner."
             }
-    weekly = engine.weekly_comparison(option, engine.evaluate(engine.ids))
-    scale = max((abs(w["net_gain"] or 0) for w in weekly), default=0) or 1
-    for week in weekly:
-        week["width"] = round(100 * abs(week["net_gain"] or 0) / scale)
+    baseline = engine.evaluate(engine.ids)
+    best = report.get("best")
+    recommended_weeks = None
+    if best and best["key"] != option["key"]:
+        recommended_weeks = best.get("weekly") or engine.weekly_comparison(best, baseline)
     ids = option["ids"]
     lineup = option["lineups"][0]
     if option.get("deferred_week"):
@@ -97,7 +98,8 @@ def outlook_context(engine, report, manual=None):
             auto_id="route_lineup_%s",
             initial_lineup=lineup,
         ),
-        "gain_weeks": weekly,
+        "gain_weeks": option.get("weekly") or engine.weekly_comparison(option, baseline),
+        "recommended_weeks": recommended_weeks,
         "outlook_route": option,
         "saved_outlook": not manual,
         "route_weeks": planner_pitch_weeks(
@@ -139,6 +141,11 @@ def update_planning_record(record, values):
         planned_lineup=record.planned_lineup,
     ).update(**values, updated_at=timezone.now())
     if updated:
+        from rivals.services.window_results import queue_window
+
+        transaction.on_commit(
+            lambda: queue_window(record.user_id, record.team_id, force=True)
+        )
         record.refresh_from_db()
     return bool(updated)
 
@@ -151,6 +158,7 @@ def lineup_preview_response(
     form=None,
     error=None,
     preview_route=None,
+    page_context=None,
 ):
     report = engine.preview()
     manual = None
@@ -162,7 +170,10 @@ def lineup_preview_response(
         request,
         template_name,
         {
+            **(page_context or {}),
             "report": report,
+            "form": DecisionInputForm(engine=engine),
+            "refresh_comparison": request.method == "POST" and form is None and not error,
             "planner_weeks": planner_pitch_weeks(report),
             "decision_deadline": parse_datetime(report["deadline"]),
             "lineup_form": form
@@ -248,15 +259,24 @@ def summary(request):
 @gzip_page
 @rate_limit("analysis", methods=("GET",))
 def planner(request, template_name="pages/decisions.html"):
+    page_context = {}
+    if template_name == "pages/decisions.html":
+        from .window_views import window_context
+
+        page_context = {**window_context(request), "show_window": True}
+        if request.GET.get("lineup") != "1":
+            return render(request, template_name, page_context)
     try:
         engine = DecisionEngine(request.user).load()
-        return lineup_preview_response(request, engine, template_name=template_name)
+        return lineup_preview_response(
+            request, engine, template_name=template_name, page_context=page_context
+        )
     except DecisionUnavailable as error:
         message = str(error)
     except Exception:
         logger.exception("Squad forecast unavailable for user %s", request.user.pk)
         message = "We couldn't prepare your squad forecast. Please try again."
-    return render(request, template_name, {"decision_error": message})
+    return render(request, template_name, {**page_context, "decision_error": message})
 
 
 @login_required
@@ -397,7 +417,10 @@ def workspace(request):
                     o for o in report["options"] if o["key"] == report["manual"]["key"]
                 )
             context.update(outlook_context(engine, report, manual))
-        return render(request, "partials/decision_workspace.html", context)
+        response = render(request, "partials/decision_workspace.html", context)
+        if request.method == "POST" and report:
+            response["HX-Trigger"] = "planning-updated"
+        return response
     except DecisionUnavailable as error:
         return render(
             request, "partials/decision_workspace.html", {"decision_error": str(error)}
@@ -424,7 +447,7 @@ def update_lineup(request):
         if not form.is_valid():
             return lineup_preview_response(request, engine, form=form)
         inputs = engine.inputs()
-        engine.validate_squad(inputs["ids"])
+        engine.validate_squad(inputs["ids"], holding=True)
         record = planning_record(engine, inputs)
         if set(record.squad_ids or engine.public_ids) != set(inputs["ids"]):
             return planning_conflict_response(request, engine)
@@ -446,9 +469,11 @@ def update_lineup(request):
         )
     engine.saved = record
     try:
-        return lineup_preview_response(
+        response = lineup_preview_response(
             request, engine, preview_route=request.POST.get("preview_route")
         )
+        response["HX-Trigger"] = "planning-updated"
+        return response
     except Exception:
         logger.exception(
             "Could not refresh the pitch after saving the lineup for user %s",
@@ -536,6 +561,11 @@ def activate_record(record):
         },
     )
     TeamPlanningInput.objects.filter(pk=planning.pk).update(active_decision=record)
+    from rivals.services.window_results import queue_window
+
+    transaction.on_commit(
+        lambda: queue_window(record.user_id, record.team_id, force=True)
+    )
 
 
 @login_required
@@ -551,6 +581,16 @@ def select_decision(request, decision_id):
             engine.context["decision_gameweek"],
         ):
             raise ValueError("Choose a plan for the upcoming deadline.")
+        if record.snapshot.get("window"):
+            from rivals.services.window_planner import WindowPlanner, freeze_window
+
+            solver = WindowPlanner(freeze_window(engine))
+            if not solver.replay(record.snapshot["window"]["rows"]):
+                raise ValueError(
+                    "This plan no longer fits your squad, chips or budget."
+                )
+            activate_record(record)
+            return redirect("rivals:decisions")
         engine.prepare(engine.inputs())
         moves = [(m["out"], m["in"]) for m in record.snapshot["chosen"]["moves"]]
         if not engine.candidate(

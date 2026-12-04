@@ -933,8 +933,6 @@
 }
 
 /* Reserve the card footprint before HTMX replaces the initial placeholders. */
-.outlook-slot { min-height: 540px; margin-bottom: 24px; }
-.outlook-slot > .decision-brief { margin-bottom: 0; min-height: 540px; }
 .skeleton { position: relative; color: #6b7280; }
 .skeleton-card { border: 1px solid #d1d5db; background: #fafafa; padding: 24px; min-height: 540px; }
 .skeleton-heading { display: flex; justify-content: space-between; align-items: center; gap: 24px; margin-bottom: 32px; }
@@ -961,7 +959,7 @@
    Errors return to normal flow once aria-busy is cleared. */
 [data-remote-panel][aria-busy="true"] > [data-panel-status] { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 700px) {
-  .outlook-slot, .outlook-slot > .decision-brief, .skeleton-card { min-height: 680px; }
+  .skeleton-card { min-height: 680px; }
   .skeleton-card { padding: 18px 16px; }
   .skeleton-columns { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .skeleton-aside { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -994,11 +992,6 @@
 .player-evidence { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr)); gap: 1rem; }
 .player-evidence section { min-width: 0; }
 .player-evidence svg { margin-inline: auto; }
-.gain-weeks { display: flex; flex-wrap: wrap; gap: .7rem; margin-block: .8rem; }
-.gain-weeks > div { width: 4rem; }
-.weekly-bar, .weekly-bar i { display: block; height: .4rem; border-radius: .2rem; background: #d9e3db; }
-.weekly-bar i { background: #167250; }
-.weekly-bar i.loss { background: #ae5244; }
 .player-profile { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem 2rem; }
 .player-profile figure { width: min(100%, 19rem); }
 .player-profile svg { width: 100%; }

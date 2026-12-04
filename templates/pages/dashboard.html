@@ -81,12 +81,7 @@
     {% endif %}
 
     {% if user_team %}
-    <section data-remote-panel data-loading-message="Preparing your transfer outlook…" data-error-message="We couldn't load your outlook. Open the planner to try again.">
-      <p data-panel-status role="status" hidden class="my-3 text-sm"></p>
-      <div class="outlook-slot" hx-get="{% url 'rivals:decisions.summary' %}" hx-trigger="load" hx-request='{"timeout":25000}'>
-        {% include "partials/loading_skeleton.html" with kind="outlook" label="Loading transfer outlook" %}
-      </div>
-    </section>
+    {% include "partials/window_overview.html" with surface="dashboard" %}
     {% endif %}
 
     <nav class="rv-briefing-nav" aria-label="Gameweek briefing sections"><a href="#watchlist">The rivals ↓</a><a href="#rival-activity">Recent activity ↓</a><a href="#your-leagues">Your leagues ↓</a></nav>

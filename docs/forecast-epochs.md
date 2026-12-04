@@ -60,6 +60,7 @@ Apply migration `rivals.0029` and run the normal FPL worker. Its study jobs free
 
 ```sh
 python manage.py migrate
+python manage.py report_forecasts --experiment-version forecast-study-v2 --season 2026/27 --gameweek 13 --player 127 --player 400
 python manage.py report_forecasts --experiment-version forecast-study-v2 --summary
 python manage.py report_forecasts --experiment-version forecast-study-v2 --export /tmp/study-frames.json
 python manage.py backtest_forecasts --study --snapshots /tmp/study-frames.json \

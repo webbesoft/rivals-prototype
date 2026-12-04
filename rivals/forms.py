@@ -347,7 +347,7 @@ class DecisionInputForm(PlanningInputForm):
         ids = [cleaned.get(f"owned_{index}") for index in range(15)]
         if all(pid is not None for pid in ids):
             try:
-                engine.validate_squad(ids)
+                engine.validate_squad(ids, holding=True)
             except ValueError as error:
                 raise forms.ValidationError(str(error))
         defaults = engine.inputs()

@@ -37,18 +37,6 @@
           {% if user.team_id == team.id %}
           <a href="{% url 'rivals:teams.show' team.id %}#squad-briefing" class="px-4 py-2 bg-pitch text-white text-xs font-bold uppercase">Squad briefing</a>
           {% elif user.team and team_section == 'squad' %}
-          <button
-            type="button"
-            data-loading-label="Comparing teams…"
-            hx-get="{% url 'rivals:teams.compare.quick' team.id %}"
-            hx-target="#rival-comparison-container"
-            hx-request='{"timeout":22000}'
-            hx-sync="#comparison-panel:replace"
-            hx-swap="innerHTML"
-            class="px-3.5 py-2 bg-pitch text-white tabular-nums text-xs font-bold uppercase tracking-wide hover:bg-pitch/90 transition-colors cursor-pointer"
-          >
-            Compare Head-to-Head
-          </button>
           <a
             href="{% url 'rivals:teams.compare' team.id %}"
             data-loading-label="Comparing teams…"

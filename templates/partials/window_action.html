@@ -1,0 +1,1 @@
+{% if first.chip %}Play {{ first.chip_name }}{% if first.moves %} · {% endif %}{% endif %}{% for move in first.moves %}{{ move.out_name }} → {{ move.in_name }}{% if not forloop.last %}, {% endif %}{% empty %}{% if not first.chip %}Keep your squad{% endif %}{% endfor %}

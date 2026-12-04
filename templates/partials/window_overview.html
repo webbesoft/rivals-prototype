@@ -1,0 +1,17 @@
+<section class="plan-overview"{% if surface == "squad" %} id="squad-briefing"{% endif %} aria-labelledby="plan-overview-heading"{% if window_summary.waiting %} hx-get="{% url 'rivals:decisions.overview' %}?surface={{ surface }}" hx-trigger="load delay:60s" hx-swap="outerHTML"{% endif %}>
+  <div class="plan-overview-copy">
+    <h2 class="rv-eyebrow" id="plan-overview-heading">{% if surface == "squad" %}Projected lineup{% else %}Transfer outlook{% endif %}{% if window_summary.first %} · GW{{ window_summary.first.gameweek }}{% endif %}</h2>
+    {% if window_summary.first %}
+      {% if surface == "squad" %}
+        <p class="plan-overview-action">{{ window_summary.first.captain_name }} to captain</p>
+        <p class="plan-overview-note">{{ window_summary.first.points|floatformat:1 }} projected team points after hits{% if window_summary.first.chip %} · {{ window_summary.first.chip_name }}{% endif %} · Recommended path</p>
+      {% else %}
+        <p class="plan-overview-action">{% include "partials/window_action.html" with first=window_summary.first only %}</p>
+        <p class="plan-overview-note"><strong>{{ window_summary.gain|stringformat:"+.1f" }} pts</strong> over GW{{ window_summary.weeks.0 }}–{{ window_summary.weeks|last }} versus keeping your squad with optimised chips</p>
+      {% endif %}
+    {% else %}
+      <p class="plan-overview-note" role="status">Awaiting the next published forecast.</p>
+    {% endif %}
+  </div>
+  <a class="plan-overview-link" href="{% url 'rivals:decisions' %}{% if surface == 'squad' %}#window-planner{% endif %}">{% if surface == "squad" %}Review projected path{% else %}Open transfer planner{% endif %} <span aria-hidden="true">→</span></a>
+</section>

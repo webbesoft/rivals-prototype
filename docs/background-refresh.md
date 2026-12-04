@@ -2,6 +2,8 @@
 
 The web process reads saved FPL data and queues due work. The worker performs HTTP requests; opening a dashboard no longer waits for rival syncs or live-season/projection lookups. Score panels refresh independently from worker-published profile and event snapshots; they no longer perform HTTP in the web process. Planner, comparison, landing and lineup reads also use published data. Explicit account/league ID validation remains a single live attempt with a five-second timeout.
 
+The recurring dispatcher queues a private `window_plan` for each active manager with a team, on a four-hour interval. Planning edits and deadline rollover request an earlier update. Existing leases deduplicate requests. The worker rechecks the forecast and manager inputs before publication. Web requests read the completed database publication, including when a refresh is queued or retrying. Pinned comparisons reuse that publication and have their own worker jobs.
+
 ## Local startup
 
 Install project dependencies, then apply migrations:

@@ -1102,10 +1102,14 @@ def test_preview_renders_squad_without_running_transfer_search(manager, api, rou
     ):
         response = client.get(reverse(route))
     html = response.content.decode()
-    assert "Your gameweek outlook" in html
-    assert "decision-results" in html and "?results=1" in html
-    assert 'name="starters"' in html and 'name="captain"' in html
-    assert 'name="owned_0"' not in html and 'name="bank"' not in html
+    if route == "rivals:decisions":
+        assert "Transfer and chip planner" in html
+        assert f'hx-get="{reverse("rivals:decisions.preview")}" hx-trigger="load"' in html
+        assert "decision-results" not in html
+    else:
+        assert "Your gameweek outlook" in html and 'name="out_1"' in html
+        assert 'name="starters"' in html and 'name="captain"' in html
+        assert "?results=1" not in html and "Open planner controls" not in html
     assert "planner;dur=" in response["Server-Timing"]
 
 
@@ -1127,7 +1131,7 @@ def test_preview_forecast_matches_full_report(manager, api):
 
 
 @pytest.mark.django_db
-def test_progressive_comparison_defers_controls_and_can_be_compressed(manager, api):
+def test_comparison_fragment_does_not_duplicate_editor_and_can_be_compressed(manager, api):
     import gzip
 
     client = Client()
@@ -1136,7 +1140,7 @@ def test_progressive_comparison_defers_controls_and_can_be_compressed(manager, a
         patch("rivals.services.decision_engine.FplApiService", return_value=api),
         patch(
             "rivals.views.decision_views.DecisionInputForm",
-            side_effect=AssertionError("Controls must be deferred"),
+            side_effect=AssertionError("Result update should not duplicate the editor"),
         ),
     ):
         response = client.get(
@@ -1146,41 +1150,25 @@ def test_progressive_comparison_defers_controls_and_can_be_compressed(manager, a
         )
     assert response["Content-Encoding"] == "gzip"
     html = gzip.decompress(response.content).decode()
-    assert "Transfer versus hold" in html and "?editor=1" in html
+    assert "Transfer versus hold" in html and "?editor=1" not in html
     assert "<select" not in html and "planner-pitch-heading" not in html
     assert len(response.content) < len(html.encode()) / 2
 
 
 @pytest.mark.django_db
-def test_planner_controls_link_loads_inline_with_a_styled_navigation_fallback(manager, api):
-    from html.parser import HTMLParser
-
-    class ControlsLinkParser(HTMLParser):
-        attrs = None
-
-        def handle_starttag(self, tag, attrs):
-            attrs = dict(attrs)
-            if tag == "a" and "editor=1" in attrs.get("href", ""):
-                self.attrs = attrs
-
+def test_planner_controls_and_pitch_have_a_full_page_fallback(manager, api):
     client = Client()
     client.force_login(manager)
-    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
-        response = client.get(reverse("rivals:decisions.workspace"), {"results": "1"})
-        assert response.status_code == 200
-        parser = ControlsLinkParser()
-        parser.feed(response.content.decode())
-        assert parser.attrs is not None
-        fallback = client.get(parser.attrs["href"])
-    assert fallback.status_code == 200
-    html = fallback.content.decode()
-    assert (
-        "<!DOCTYPE html>" in html
-    ), "Opening controls must not navigate to an unstyled fragment"
+    with (
+        patch("rivals.services.decision_engine.FplApiService", return_value=api),
+        patch.object(DecisionEngine, "report", side_effect=AssertionError("Page ran transfer search")),
+    ):
+        response = client.get(reverse("rivals:decisions"), {"lineup": "1"})
+    html = response.content.decode()
+    assert response.status_code == 200 and "<!DOCTYPE html>" in html
     assert "css/matchday.css" in html and 'name="owned_14"' in html
-    assert parser.attrs.get("hx-get") == parser.attrs["href"]
-    assert parser.attrs.get("hx-target") == "closest [data-planner-editor]"
-    assert parser.attrs.get("hx-trigger") == "click"
+    assert "Transfer and chip planner" in html and "Your gameweek outlook" in html
+    assert 'hx-trigger="click once"' not in html and "?editor=1" not in html
 
 
 @pytest.mark.django_db

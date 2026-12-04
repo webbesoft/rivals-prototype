@@ -147,3 +147,82 @@ def export_frames(records):
             )
         }
         yield {**r.inputs, "study_labels": labels}
+
+
+def deadline_comparison(record, player_ids=()):
+    """Compare the issued combined and v12 forecasts using checked outcomes only."""
+    from math import isfinite
+    from statistics import mean
+    from ..forecast_evaluation import candidate_scores, select_xi, top_projected
+    from .engine import REFERENCE
+    from .scoring import COMBINED
+
+    if (
+        record.captured_at >= record.deadline
+        or record.inputs.get("provenance") != "worker-pre-deadline"
+    ):
+        raise ValueError("A pre-deadline capture is required.")
+    week = record.gameweek
+    raw = unpack(record.predictions)[str(week)]["scores"]
+    pool = set(raw[COMBINED]) & set(raw[REFERENCE])
+    models = {
+        name: {int(p): raw[name][p] for p in pool} for name in (REFERENCE, COMBINED)
+    }
+    actual_data = (
+        ForecastObservation.objects.filter(
+            season=record.season, kind="results", identity=str(week)
+        )
+        .values_list("data__actual", flat=True)
+        .first()
+        or {}
+    )
+    actual = {
+        int(p): v
+        for p, v in actual_data.items()
+        if isinstance(v, (int, float)) and isfinite(v)
+    }
+    players = record.inputs["players"]
+    names = {p["id"]: p.get("web_name") or str(p["id"]) for p in players}
+    result: dict = {
+        "season": record.season,
+        "gameweek": week,
+        "captured": record.captured_at.isoformat(),
+        "status": "awaiting checked scores",
+        "players": [
+            {
+                "id": p,
+                "name": names[p],
+                "forecasts": {k: v[p] for k, v in models.items()},
+                "actual": actual.get(p),
+            }
+            for p in player_ids
+            if str(p) in pool
+        ],
+    }
+    if not pool:
+        return result
+    top_k = record.inputs["promotion_policy"]["primary_top_k"]
+    candidates = set.union(
+        *(top_projected(scores, top_k) for scores in models.values())
+    )
+    if not candidates.issubset(actual):
+        return result
+    selections = {name: select_xi(players, scores) for name, scores in models.items()}
+    for xi in selections.values():
+        if not xi:
+            raise ValueError("The frozen forecasts do not contain a legal starting XI.")
+        if not set(xi["ids"]).issubset(actual) or xi["captain"] not in actual:
+            return result
+    result.update(status="final", common_candidates=len(candidates), models={})
+    for name, scores in models.items():
+        xi = selections[name]
+        result["models"][name] = {
+            "candidate_rmse": candidate_scores(scores, actual, candidates)["rmse"],
+            "candidate_mae": mean(abs(scores[p] - actual[p]) for p in candidates),
+            "xi": [names[p] for p in xi["ids"]],
+            "captain": names[xi["captain"]],
+            "xi_points": sum(actual[p] for p in xi["ids"]),
+            "captain_bonus": actual[xi["captain"]],
+            "total": sum(actual[p] for p in xi["ids"]) + actual[xi["captain"]],
+        }
+    return result

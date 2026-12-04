@@ -18,6 +18,7 @@ from rivals.services.score_summary_service import ScoreSummaryService
 from rivals.services.squad_history_service import SquadHistoryService
 from rivals.services.team_analysis_service import TeamAnalysisService
 from rivals.services.team_sync_service import TeamSyncService
+from rivals.services.window_results import window_overview
 
 
 @login_required
@@ -52,6 +53,8 @@ def team_show(request, team_id=None, section="squad"):
     ]
     section_context = {}
     if section == "squad":
+        if request.user.team_id == team.pk:
+            section_context["window_summary"] = window_overview(request.user)
         try:
             section_context["squad_selection"] = SquadHistoryService(team).selection(
                 request.GET.get("season"),

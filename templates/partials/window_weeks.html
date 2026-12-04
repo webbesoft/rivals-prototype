@@ -1,0 +1,11 @@
+<div class="window-scroll" tabindex="0" role="region" aria-label="Weekly transfers and chip scores">
+  <table class="window-table window-week-table">
+    <thead><tr><th scope="col">GW</th><th scope="col">Transfers</th><th scope="col">Chip</th><th scope="col">Captain</th><th class="num" scope="col">Net points</th><th class="num" scope="col">vs hold</th><th class="num" scope="col">Hit</th><th class="num" scope="col">Bank</th><th class="num" scope="col">FT next</th></tr></thead>
+    <tbody>{% for w in rows %}<tr>
+      <th scope="row">{{ w.gameweek }}</th>
+      <td>{% for m in w.moves %}<span class="window-move">{{ m.out_name }} → {{ m.in_name }}</span>{% empty %}{% if w.chip == 'freehit' %}Temporary squad{% else %}Hold{% endif %}{% endfor %}</td>
+      <td>{% if w.chip %}<strong>{{ w.chip_name }}</strong><small>{{ w.chip_gain|stringformat:"+.1f" }} pts</small><details class="window-scoring"><summary>Scoring squad</summary>{% if w.temporary_xi %}<p>XI · {{ w.temporary_xi|join:", " }}</p>{% endif %}<p>Bench · {{ w.bench_names|join:", " }}</p></details>{% else %}—{% endif %}</td>
+      <td>{{ w.captain_name }}</td><td class="num"><strong>{{ w.points|floatformat:1 }}</strong></td><td class="num">{{ w.gain|stringformat:"+.1f" }}</td><td class="num">{{ w.hit }}</td><td class="num">£{{ w.bank|floatformat:1 }}m</td><td class="num">{{ w.free_next }}</td>
+    </tr>{% endfor %}</tbody>
+  </table>
+</div>

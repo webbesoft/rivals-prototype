@@ -52,6 +52,7 @@ def test_lineup_save_survives_a_transfer_comparison_timeout(
         assert TeamPlanningInput.objects.get(user=manager).planned_lineup == planned()
         assert "Your planned XI" in response.content.decode()
         assert "?results=1" in response.content.decode()
+        assert response["HX-Trigger"] == "planning-updated"
         search.assert_not_called()
         results = client.get(reverse("rivals:decisions.workspace"), {"results": "1"})
         assert "Please try again" in results.content.decode()
@@ -266,7 +267,7 @@ def test_planned_lineup_is_deadline_scoped_and_requires_post_and_csrf(
 
 
 @pytest.mark.django_db
-def test_preview_places_pitch_before_transfer_comparison(
+def test_preview_shows_pitch_and_transfer_editor_together(
     manager, api, client, settings
 ):
     settings.PASSWORDLESS_AUTH_ENABLED = False
@@ -275,7 +276,7 @@ def test_preview_places_pitch_before_transfer_comparison(
         response = client.get(reverse("rivals:decisions.preview"))
     html = response.content.decode()
     assert html.index('id="planner-pitch-heading"') < html.index(
-        'id="decision-results"'
+        'data-transfer-route'
     )
     assert "Tap a player to edit" in html
     assert "can differ from your FPL selection" in html

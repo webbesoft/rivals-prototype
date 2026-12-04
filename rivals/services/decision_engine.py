@@ -100,7 +100,7 @@ class DecisionEngine:
         self.api.TIMEOUT = 4
         self._evaluations = {}
 
-    def load(self):
+    def load(self, *, require_current_history=False):
         self.__dict__.pop("default_values", None)
         if not self.team:
             raise DecisionUnavailable("Add your FPL team to start planning.")
@@ -137,6 +137,29 @@ class DecisionEngine:
         ).first()
         self.public_entry_history = {}
         source_week = self.context["scoring_gameweek"]
+        if require_current_history:
+            # A squad publication can arrive before the history job imports its chip.
+            history = self.api.fetch_team_history(self.team.fpl_team_id) or {}
+            chips = {c["event"]: c["name"] for c in history.get("chips", [])}
+            if (
+                "chips" not in history
+                or not any(
+                    gw["event"] == source_week for gw in history.get("current", [])
+                )
+                or not self.team.gameweek_data.filter(
+                    season=self.context["season"],
+                    gameweek=source_week,
+                    chip_name=chips.get(source_week),
+                ).exists()
+            ):
+                from .refresh_service import enqueue_refresh
+
+                enqueue_refresh(
+                    "history", self.team.pk, force=True, context=self.context
+                )
+                raise DecisionUnavailable(
+                    "Waiting for this gameweek’s team and chip history."
+                )
         while self.team.gameweek_data.filter(
             season=self.context["season"], gameweek=source_week, chip_name="freehit"
         ).exists():
@@ -221,7 +244,7 @@ class DecisionEngine:
     def name(self, pid):
         return self.players[pid].get("web_name") or str(pid)
 
-    def validate_squad(self, ids):
+    def validate_squad(self, ids, *, holding=False):
         if (
             len(ids) != 15
             or len(set(ids)) != 15
@@ -232,7 +255,9 @@ class DecisionEngine:
             raise ValueError(
                 "Your squad needs 2 goalkeepers, 5 defenders, 5 midfielders and 3 forwards."
             )
-        if max(Counter(self.players[pid]["team"] for pid in ids).values()) > 3:
+        if (not holding or set(ids) != set(self.public_ids)) and max(
+            Counter(self.players[pid]["team"] for pid in ids).values()
+        ) > 3:
             raise ValueError("Choose no more than 3 players from any club.")
 
     def inputs(self):
@@ -279,7 +304,7 @@ class DecisionEngine:
         self._rival_weights = None
         self.inputs_used = inputs
         self.ids = list(inputs["ids"])
-        self.validate_squad(self.ids)
+        self.validate_squad(self.ids, holding=True)
         self.planned_lineup = inputs.get("lineup") or {}
         self.lineup_warning = inputs.get("lineup_warning", "")
         validate_lineup(self.planned_lineup, self.ids, self.players)
@@ -465,7 +490,7 @@ class DecisionEngine:
             return None
         ids = [pid for pid in self.ids if pid not in outgoing] + incoming
         try:
-            self.validate_squad(ids)
+            self.validate_squad(ids, holding=not moves)
         except ValueError:
             return None
         data = self.inputs_used

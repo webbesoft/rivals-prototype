@@ -163,6 +163,10 @@ def ingest(state):
     context = GameweekContextService.cached()
     if context["stale"] or not context["season"]:
         raise RuntimeError("Fresh season context required before ingestion")
+    if state.kind == "window_plan":
+        from rivals.services.window_results import compute_window
+
+        return compute_window(state.object_id, lambda: check_refresh_owner(state))
     if state.kind == "achievements":
         from rivals.services.achievement_service import evaluate_team
 
@@ -454,6 +458,14 @@ def refresh_tick():
         [f"{kind}:{pk}" for pk in team_ids[:100] for kind in ("history", "profile")],
         field_name="key",
     )
+    from rivals.services.window_results import queue_window
+
+    for user_id, team_id in (
+        get_user_model()
+        .objects.filter(is_active=True, team_id__in=team_ids[:100])
+        .values_list("pk", "team_id")
+    ):
+        queue_window(user_id, team_id, context)
     for team_id in team_ids[:100]:
         enqueue_team(team_id, context=context)
         if final_event:
@@ -515,3 +527,31 @@ from rivals.services.deadline_digest_service import (  # noqa: E402, F401
     deliver_digest,
     generate_digest,
 )
+
+
+@background(schedule=0)
+def deepen_window_search(search_id, publication_id=None):
+    from rivals.models import WindowSearch
+    from rivals.services.window_results import compute_paths, search_key
+
+    row = (
+        WindowSearch.objects.select_related("user")
+        .filter(pk=search_id, complete=False, deadline__gt=timezone.now())
+        .first()
+    )
+    if not row or row.user.team_id != row.team_id:
+        return
+    publication = WindowSearch.objects.filter(
+        pk=publication_id,
+        user_id=row.user_id,
+        team_id=row.team_id,
+        deadline=row.deadline,
+        complete=True,
+        pin={},
+    ).first()
+    if not publication or search_key(publication.frame, row.pin) != row.fingerprint:
+        return
+    result = compute_paths(publication.frame, row.pin)
+    WindowSearch.objects.filter(
+        pk=row.pk, complete=False, deadline__gt=timezone.now()
+    ).update(complete=True, result=result, prepared_at=timezone.now())
