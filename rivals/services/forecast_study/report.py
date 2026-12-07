@@ -154,7 +154,7 @@ def deadline_comparison(record, player_ids=()):
     from math import isfinite
     from statistics import mean
     from ..forecast_evaluation import candidate_scores, select_xi, top_projected
-    from .engine import REFERENCE
+    from .engine import REFERENCE, UNCALIBRATED_COMBINED
     from .scoring import COMBINED
 
     if (
@@ -214,10 +214,24 @@ def deadline_comparison(record, player_ids=()):
         if not set(xi["ids"]).issubset(actual) or xi["captain"] not in actual:
             return result
     result.update(status="final", common_candidates=len(candidates), models={})
+    # Compare tuning variants on the registered pair's candidates, without reranking the pool.
+    uncalibrated = raw.get(UNCALIBRATED_COMBINED, {})
+    if all(str(p) in uncalibrated for p in candidates):
+        uncal = {p: uncalibrated[str(p)] for p in candidates}
+        halfway = {p: (uncal[p] + models[REFERENCE][p]) / 2 for p in candidates}
+        result["tuning_diagnostics"] = {
+            name: candidate_scores(values, actual, candidates)
+            for name, values in (
+                (UNCALIBRATED_COMBINED, uncal),
+                ("equal-weight-v12-and-uncalibrated-combined", halfway),
+            )
+        }
     for name, scores in models.items():
         xi = selections[name]
+        errors = candidate_scores(scores, actual, candidates)
         result["models"][name] = {
-            "candidate_rmse": candidate_scores(scores, actual, candidates)["rmse"],
+            "candidate_rmse": errors["rmse"],
+            "candidate_poisson_deviance": errors["poisson_deviance"],
             "candidate_mae": mean(abs(scores[p] - actual[p]) for p in candidates),
             "xi": [names[p] for p in xi["ids"]],
             "captain": names[xi["captain"]],

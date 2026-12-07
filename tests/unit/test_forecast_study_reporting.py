@@ -459,6 +459,31 @@ def test_deadline_comparison_uses_same_frozen_candidates_and_checked_labels():
         assert model["captain_bonus"] == actual[str(captain)]
         assert model["total"] == model["xi_points"] + model["captain_bonus"]
 
+    from rivals.services.forecast_study.engine import UNCALIBRATED_COMBINED
+
+    assert "tuning_diagnostics" not in report
+    models[UNCALIBRATED_COMBINED] = models[COMBINED]
+    record.predictions = worker.pack({"11": {"scores": models}})
+    tuned = deadline_comparison(record)["tuning_diagnostics"]
+    assert (
+        tuned[UNCALIBRATED_COMBINED]["rmse"]
+        == report["models"][COMBINED]["candidate_rmse"]
+    )
+    blend = tuned["equal-weight-v12-and-uncalibrated-combined"]
+    assert set(blend["ids"]) == candidates
+    assert blend["rmse"] == pytest.approx(
+        sqrt(
+            mean(
+                (
+                    (models[REFERENCE][str(p)] + models[COMBINED][str(p)]) / 2
+                    - actual[str(p)]
+                )
+                ** 2
+                for p in candidates
+            )
+        )
+    )
+
 
 @pytest.mark.django_db
 def test_deadline_command_reports_invalid_arguments_and_records():

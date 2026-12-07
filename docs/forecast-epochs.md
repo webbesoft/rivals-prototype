@@ -74,3 +74,18 @@ Fit the team-goal artifact with `fit_forecast_study --csv-2022 PATH --csv-2023 P
 The worker archives bookmaker win/draw/loss and over/under 2.5 quotes together. It removes the margin separately from each market and fits two Poisson goal means to the total and home–away balance. Each observation records its retrieval time. Fixtures without eligible prices, including partially quoted doubles, are excluded from the market comparison. Free match summaries provide cup minutes and penalty/dead-ball events where rosters and player identities match. Coverage can vary by deadline. [Football-Data fixture odds](https://football-data.co.uk/data.php) · [ESPN public match data](https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard)
 
 For a confirmed news update, use `record_forecast_news --season SEASON --fixture ID --player ID --availability PROBABILITY --source SOURCE`. Probability runs from zero to one. The worker freezes the ordinary and news-adjusted predictions together, with the source and observation time. A completed or expired origin cannot be rewritten.
+
+## GW14 prospective comparison · 7 December 2026
+
+The 4 December 15:15 UTC study capture preceded the 5 December 11:00 UTC deadline. All ten fixtures had provisional full-time scores on 7 December. FPL still marked the event unchecked. These GW14 figures use the official live points and remain provisional. The candidate pool is the union of the registered models’ top 40, with 55 players in each week. [Official GW14 points](https://fantasy.premierleague.com/api/event/14/live/)
+
+| Forecast | GW13 RMSE | GW14 RMSE | GW14 Poisson deviance |
+|---|---:|---:|---:|
+| Decision v12 | 2.910 | 3.903 | 3.300 |
+| Reviewed combined | 3.274 | 3.856 | 3.162 |
+| Combined without attacker calibration | 3.175 | 3.803 | 3.068 |
+| Equal-weight average of v12 and combined without attacker calibration | 2.968 | 3.803 | 3.107 |
+
+The frozen combined XI scored 56 with Rudoni captain (8). V12 scored 38 with Haaland captain (6). Both underestimated Calvert-Lewin’s 13, projecting 6.17 and 4.72 respectively. Tavernier was overestimated by combined in both weeks, with 9.2 predicted versus 1 in GW13 and 7.1 versus 2 in GW14.
+
+For GW15 onward, track the existing forecast without attacker calibration and a fixed 50/50 blend of that forecast and v12 on the same candidates. The blend can be reconstructed from the two frozen inputs. GW13 and GW14 informed this choice and count only as exploratory evidence for the blend. The single-deadline study report now outputs both comparisons whenever checked points and both frozen forecasts are available. The registered challenger and ten-week promotion gate retain their original definitions.
