@@ -65,6 +65,18 @@ def saved_route(publication, active):
     return None, False, "Your saved transfers will appear when the plan updates."
 
 
+def saved_free_hit_token(publication, active, route, current):
+    rows = route["rows"]
+    if not any(row["chip"] == FREE_HIT for row in rows):
+        return None
+    if not current and (
+        rows[-1]["gameweek"] > publication.frame["weeks"][-1]
+        or WindowPlanner(publication.frame).replay(rows, extend_window=False) is None
+    ):
+        return None
+    return window_choice_token(publication, active.fingerprint)
+
+
 def window_overview(user, context=None, *, squad=False):
     """Read the opening decision without loading the forecast or alternative paths."""
     from django.db.models import F, FloatField

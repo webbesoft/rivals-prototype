@@ -18,6 +18,7 @@ from rivals.services.window_results import (
     published,
     queue_window,
     request_pin,
+    saved_free_hit_token,
     saved_route,
     search_key,
     window_choice_token,
@@ -200,9 +201,9 @@ def window_context(request):
                     routes[-1]["extended_after"] = last_week
         elif saved:
             routes.append({**saved, "label": "Your saved plan · at save time"})
-            if not stale and any(w["chip"] == FREE_HIT for w in saved["rows"]):
-                routes[-1]["free_hit_token"] = window_choice_token(
-                    base, active.fingerprint
+            if not stale:
+                routes[-1]["free_hit_token"] = saved_free_hit_token(
+                    base, active, saved, current
                 )
     baseline = base.result["baseline"]
     latest = [r for r in routes if r["label"] != "Your saved plan · at save time"]

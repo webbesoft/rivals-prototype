@@ -561,6 +561,7 @@ def test_edit_future_free_hit_preview_save_and_reopen(
         rows[1].update(chip=FREE_HIT, ids=permanent)
         hold = planner.search(hold=True)[0]
         route = planner.describe(planner.replay(rows), hold)
+        route["label"] = "Highest projected points"
         result = {"paths": [route], "baseline": planner.describe(hold, hold)}
         pin = {"week": 12, "move": "", "chip": FREE_HIT}
         for params in ({}, pin):
@@ -649,6 +650,20 @@ def test_edit_future_free_hit_preview_save_and_reopen(
         assert token and url.encode() in pitch.content
         reopened = client.post(url, {"choice": token}).context["form"]
         assert reopened.initial["captain"] == 8 and 19 in reopened.initial["starters"]
+        card = client.get(window).context["routes"][-1]
+        assert card["label"] == "Your saved plan · at save time"
+        reopened = client.post(url, {"choice": card["free_hit_token"]}).context["form"]
+        assert reopened.initial["captain"] == 8 and 19 in reopened.initial["starters"]
+
+        # A later publication can lose a temporary signing before replaying the save.
+        f["players"]["19"]["buy"] = False
+        WindowSearch.objects.filter(pin={}).update(
+            frame=f, fingerprint=search_key(f, {})
+        )
+        card = client.get(window).context["routes"][-1]
+        assert card["rows"] == saved["rows"] and not card["free_hit_token"]
+        pitch = client.get(reverse("rivals:decisions.preview"))
+        assert not pitch.context["free_hit_token"] and url.encode() not in pitch.content
         api.fetch_bootstrap_static.return_value["elements"][18]["now_cost"] += 1
         stale = client.post(url, {**data, "action": "save"}, follow=True)
         assert b"Your forecast changed" in stale.content
