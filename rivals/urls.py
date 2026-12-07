@@ -33,6 +33,11 @@ urlpatterns = [
     path(
         "decisions/window/save/", window_views.save_window, name="decisions.window.save"
     ),
+    path(
+        "decisions/window/free-hit/<int:free_hit_week>/",
+        window_views.save_window,
+        name="decisions.window.free_hit",
+    ),
     path("decisions/summary/", decision_views.summary, name="decisions.summary"),
     path("decisions/workspace/", decision_views.workspace, name="decisions.workspace"),
     path(

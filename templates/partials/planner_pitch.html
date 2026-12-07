@@ -7,6 +7,11 @@
     <input class="planner-week-toggle" type="radio" name="{{ namespace }}planner-gameweek" id="{{ namespace }}planner-gw-{{ week.gameweek }}" {% if forloop.first %}checked{% endif %}>
     <label class="planner-week-label" for="{{ namespace }}planner-gw-{{ week.gameweek }}">GW{{ week.gameweek }}{% if week.chip_name %} · {{ week.chip_name }}{% endif %}</label>
     <div class="planner-week-panel" role="group" aria-label="Gameweek {{ week.gameweek }} forecast" {% if forloop.first and lineup_form %}data-lineup-pitch-editor{% endif %}>
+      {% if window_pitch and free_hit_token and week.chip_name == "Free Hit" %}
+        <form method="post" action="{% url 'rivals:decisions.window.free_hit' week.gameweek %}">{% csrf_token %}
+          <input type="hidden" name="choice" value="{{ free_hit_token }}"><button class="app-secondary-button">Edit GW{{ week.gameweek }} Free Hit</button>
+        </form>
+      {% endif %}
       <div class="planner-scorecard" role="group" aria-label="Gameweek {{ week.gameweek }} projected points comparison">
         <div class="planner-score planner-score--yours">
           <p>{% if week.chip_name %}{{ week.chip_name }} squad{% else %}Your XI{% endif %} <span>GW{{ week.gameweek }}</span></p>

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from itertools import combinations, product
 from math import prod, comb, sqrt
 
@@ -546,6 +546,7 @@ class WindowPlanner:
                         continue
                     if saved_lineup:
                         starters, captain = saved_lineup
+                        starters = tuple(starters)
                         points = (
                             sum(self.scores[i][p] for p in starters)
                             + self.scores[i][captain]
@@ -604,6 +605,11 @@ class WindowPlanner:
             future = max(points for _, points in opportunities)
         return path.total + sum(normal) + future
 
+    @cached_property
+    def reference(self):
+        squad = tuple(sorted(self.frame["rival"] or self.root.squad))
+        return [self.line(squad, i) for i in range(len(self.weeks))]
+
     def exposure(self, path):
         weights = Counter()
         for i, row in enumerate(path.rows):
@@ -626,10 +632,6 @@ class WindowPlanner:
                 )
                 if ids is not None:
                     self.fh_ceiling[i] = self.line(ids, i)[2]
-        self.reference = [
-            self.line(tuple(sorted(self.frame["rival"] or self.root.squad)), i)
-            for i in range(len(self.weeks))
-        ]
         paths = [start or self.root]
         for i in range(len(paths[0].rows), len(self.weeks)):
             w = self.weeks[i]
@@ -708,7 +710,47 @@ class WindowPlanner:
                 paths.append(chase)
         return paths
 
-    def replay(self, rows):
+    def validate_free_hit(self, path, ids, lineup=None):
+        if len(ids) != 15 or len(set(ids)) != 15:
+            raise ValueError("Choose 15 different players.")
+        if not self.unknown_sales.issubset(ids):
+            raise ValueError("Keep players whose selling prices are unconfirmed.")
+        if any(
+            p not in self.players
+            or (p not in path.squad and not self.players[p]["buy"])
+            for p in ids
+        ):
+            raise ValueError(
+                "Choose an available replacement for each Free Hit signing."
+            )
+        if not self.legal_temporary_squad(ids):
+            raise ValueError(
+                "Choose 2 goalkeepers, 5 defenders, 5 midfielders and 3 forwards, with at most 3 from each club."
+            )
+        prices, budget = self.free_hit_budget(path.squad, path.discounts, path.bank)
+        over = sum(prices[p] for p in ids) - budget
+        if over > 0:
+            raise ValueError(f"Your Free Hit squad is £{over / 10:.1f}m over budget.")
+        if lineup is not None:
+            xi, captain = lineup
+            if (
+                not isinstance(xi, (list, tuple))
+                or len(xi) != 11
+                or len(set(xi)) != 11
+                or not set(xi).issubset(ids)
+            ):
+                raise ValueError(
+                    "Choose 11 different starters from your Free Hit squad."
+                )
+            positions = Counter(self.players[p]["pos"] for p in xi)
+            if (positions[2], positions[3], positions[4]) not in FORMATIONS:
+                raise ValueError(
+                    "Start one goalkeeper, at least three defenders, two midfielders and one forward."
+                )
+            if captain not in xi:
+                raise ValueError("Choose your captain from the starting XI.")
+
+    def replay(self, rows, *, extend_window=True):
         """Reprice the saved weekly decisions against the current permanent squad."""
         path = self.root
         rows = [r for r in rows if self.weeks[0] <= r["gameweek"] <= self.weeks[-1]]
@@ -729,35 +771,12 @@ class WindowPlanner:
             saved_lineup = None
             if r["chip"] == FREE_HIT:
                 temporary = tuple(sorted(r["ids"]))
-                if not self.unknown_sales.issubset(temporary) or any(
-                    p not in self.players
-                    or (p not in path.squad and not self.players[p]["buy"])
-                    for p in temporary
-                ):
-                    return None
-
-                prices, budget = self.free_hit_budget(
-                    path.squad, path.discounts, path.bank
-                )
-                if sum(prices[p] for p in temporary) > budget:
-                    return None
-                if not self.legal_temporary_squad(temporary):
-                    return None
                 if "xi" in r or "captain" in r:
-                    xi = r.get("xi")
-                    captain = r.get("captain")
-                    if (
-                        not isinstance(xi, (list, tuple))
-                        or len(xi) != 11
-                        or any(p not in temporary for p in xi)
-                        or len(set(xi)) != 11
-                        or captain not in xi
-                    ):
-                        return None
-                    positions = Counter(self.players[p]["pos"] for p in xi)
-                    if (positions[2], positions[3], positions[4]) not in FORMATIONS:
-                        return None
-                    saved_lineup = tuple(xi), captain
+                    saved_lineup = (r.get("xi"), r.get("captain"))
+                try:
+                    self.validate_free_hit(path, temporary, saved_lineup)
+                except ValueError:
+                    return None
             path = next(
                 self.extend(
                     path,
@@ -772,7 +791,7 @@ class WindowPlanner:
             )
             if path is None:
                 return None
-        if len(rows) < len(self.weeks):
+        if extend_window and len(rows) < len(self.weeks):
             extensions = self.search(start=path)
             return max(extensions, key=lambda p: p.total, default=None)
         return path

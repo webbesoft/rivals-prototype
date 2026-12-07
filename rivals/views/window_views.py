@@ -9,9 +9,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from core.rate_limits import rate_limit
+from rivals.forms import FreeHitForm
 from rivals.models import WindowSearch, SyncState
 from rivals.services.decision_engine import DecisionEngine, DecisionUnavailable, digest
-from rivals.services.window_planner import BOOST, FREE_HIT, freeze_window
+from rivals.services.window_planner import BOOST, FREE_HIT, WindowPlanner, freeze_window
 from rivals.services.window_results import (
     current_publications,
     published,
@@ -19,6 +20,7 @@ from rivals.services.window_results import (
     request_pin,
     saved_route,
     search_key,
+    window_choice_token,
     window_overview,
 )
 from rivals.services.saved_window import (
@@ -140,9 +142,7 @@ def window_context(request):
         if label:
             shown["label"] = label
         if not stale:
-            shown["token"] = signing.dumps(
-                [user.pk, record.pk, digest(route)], salt="window-plan"
-            )
+            shown["token"] = window_choice_token(record, digest(route))
         routes.append(shown)
 
     pinned = bool(pin and row.complete and row.result["paths"])
@@ -200,6 +200,10 @@ def window_context(request):
                     routes[-1]["extended_after"] = last_week
         elif saved:
             routes.append({**saved, "label": "Your saved plan · at save time"})
+            if not stale and any(w["chip"] == FREE_HIT for w in saved["rows"]):
+                routes[-1]["free_hit_token"] = window_choice_token(
+                    base, active.fingerprint
+                )
     baseline = base.result["baseline"]
     latest = [r for r in routes if r["label"] != "Your saved plan · at save time"]
     for route in latest:
@@ -278,9 +282,44 @@ def window(request):
     return render(request, template, window_context(request))
 
 
+def free_hit_draft(data, frame, route, baseline, week, clubs):
+    if week not in frame["weeks"]:
+        raise ValueError("Choose a Free Hit week in this plan.")
+    i = frame["weeks"].index(week)
+    rows = route["rows"]
+    if i >= len(rows) or rows[i]["chip"] != FREE_HIT:
+        raise ValueError("This path has no Free Hit in that gameweek.")
+    solver = WindowPlanner(frame)
+    original = solver.replay(rows)
+    hold = solver.replay(baseline["rows"])
+    state = solver.replay(rows[:i], extend_window=False) if i else solver.root
+    if original is None or hold is None or state is None:
+        raise ValueError("Review the updated path before editing its Free Hit.")
+    route = solver.describe(original, hold)
+    form = FreeHitForm(
+        data, planner=solver, state=state, row=route["rows"][i], clubs=clubs
+    )
+    if form.is_valid():
+        edited = rows.copy()
+        edited[i] = {**rows[i], **form.cleaned_data["selection"]}
+        path = solver.replay(edited)
+        if path is None:
+            raise ValueError("Review the updated path before editing its Free Hit.")
+        route = solver.describe(path, hold)
+    return route, {
+        "form": form,
+        "week": week,
+        "points": route["rows"][i]["points"],
+        "difference": route["rows"][i]["points"] - original.rows[i].points,
+        "total": route["total"],
+        "weeks": frame["weeks"],
+    }
+
+
 @login_required
 @require_POST
-def save_window(request):
+@never_cache
+def save_window(request, free_hit_week=None):
     pin = {}
     try:
         uid, key, route_hash = signing.loads(
@@ -316,6 +355,7 @@ def save_window(request):
         if personal := row.result.get("personal"):
             choices = [personal, *choices]
         route = next((r for r in choices if digest(r) == route_hash), None)
+        source_record = None
         if (
             not route
             and (saved := row.result.get("saved"))
@@ -324,11 +364,39 @@ def save_window(request):
             active = selected_decision(request.user, frame["season"], frame["weeks"][0])
             if active and active.fingerprint == row.result.get("saved_fingerprint"):
                 route = saved
+                source_record = active
+        if not route and free_hit_week is not None and not row.pin:
+            active = selected_decision(request.user, frame["season"], frame["weeks"][0])
+            if active and active.fingerprint == route_hash:
+                route, _, _ = saved_route(row, active)
+                source_record = active
         if not route:
             raise ValueError(
                 "The search updated. Review the latest path before saving."
             )
         baseline = row.result["baseline"]
+
+        if free_hit_week is not None:
+            action = request.POST.get("action")
+            route, editor = free_hit_draft(
+                request.POST if action else None,
+                frame,
+                route,
+                baseline,
+                free_hit_week,
+                engine.club_names,
+            )
+            if action != "save" or not editor["form"].is_valid():
+                return render(
+                    request,
+                    "pages/free_hit.html",
+                    {
+                        **editor,
+                        "choice": request.POST["choice"],
+                        "query": urlencode(pin),
+                    },
+                )
+            route_hash = digest(route)
 
         save_path(
             request.user,
@@ -338,6 +406,7 @@ def save_window(request):
             digest([row.fingerprint, route_hash]),
             engine.model_info(),
             engine.inputs(),
+            resume=source_record if free_hit_week is not None else None,
         )
         messages.success(request, "Transfer and chip plan saved.")
         return redirect("rivals:decisions")

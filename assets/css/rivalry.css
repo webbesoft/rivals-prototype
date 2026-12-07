@@ -1424,7 +1424,10 @@
 .window-table small, .window-scoring { font-size: .76rem; color: var(--soft-ink); }
 .window-scoring > summary { cursor: pointer; white-space: nowrap; }
 .window-scoring p { min-width: 11rem; max-width: 22rem; margin-top: 5px; }
-.window-path-footer { display: flex; justify-content: flex-end; padding: 8px 16px; border-top: 1px solid var(--rule); }
+.window-path-footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 8px 16px; border-top: 1px solid var(--rule); }
+.free-hit-editor .window-scores { flex-wrap: wrap; margin-block: 16px; }
+.free-hit-editor select { display: block; width: 100%; min-width: 0; padding: 6px; border: 1px solid var(--rule); background: var(--surface); font-weight: 400; }
+.free-hit-editor td label { display: grid; min-height: 44px; min-width: 44px; place-items: center; }
 .window-path-footer .app-secondary-button { min-height: 34px; padding-block: 5px; }
 .window-reference { margin-top: 20px; border: 1px solid var(--rule); }
 .window-reference > :first-child { border-top: 0; }

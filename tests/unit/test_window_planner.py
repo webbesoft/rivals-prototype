@@ -534,6 +534,128 @@ def test_invalid_pins(params):
         read_pin(params, frame())
 
 
+def test_edit_future_free_hit_preview_save_and_reopen(
+    client, manager, api, current_history
+):
+    from django.utils import timezone
+    from rivals.models import TeamPlanningInput
+    from rivals.services.decision_engine import DecisionEngine
+    from rivals.services.window_planner import freeze_window
+    from rivals.services.window_results import search_key
+
+    api.fetch_bootstrap_static.return_value["elements"][22]["team"] = 2
+    TeamPlanningInput.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=11,
+        selling_prices={str(p): 50 for p in range(2, 16)},
+    )
+    login(client, manager)
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        f = freeze_window(DecisionEngine(manager).load())
+        planner = WindowPlanner(f)
+        rows = [{"gameweek": w, "moves": [], "chip": ""} for w in f["weeks"]]
+        rows[0]["moves"] = [{"out": 3, "in": 17}]
+        permanent = [17 if p == 3 else p for p in f["ids"]]
+        rows[1].update(chip=FREE_HIT, ids=permanent)
+        hold = planner.search(hold=True)[0]
+        route = planner.describe(planner.replay(rows), hold)
+        result = {"paths": [route], "baseline": planner.describe(hold, hold)}
+        pin = {"week": 12, "move": "", "chip": FREE_HIT}
+        for params in ({}, pin):
+            WindowSearch.objects.create(
+                user=manager,
+                team=manager.team,
+                complete=True,
+                pin=params,
+                frame={} if params else f,
+                deadline=f["deadline"],
+                prepared_at=timezone.now(),
+                result=result,
+                fingerprint=search_key(f, params),
+            )
+        window = reverse("rivals:decisions.window")
+        url = reverse("rivals:decisions.window.free_hit", args=[12])
+        page = client.get(window, pin)
+        assert url.encode() in page.content
+        choice = page.context["routes"][0]["token"]
+        editor = client.post(url, {"choice": choice})
+        assert editor.status_code == 200 and b"Edit Free Hit" in editor.content
+        form = editor.context["form"]
+        assert form.remaining == 0.5 and form.fields["player_1"].disabled
+        assert form.initial["captain"] == route["rows"][1]["captain"]
+        assert form.initial["starters"] == route["rows"][1]["xi"]
+        assert b"selling price unconfirmed" in editor.content
+
+        data = {f"player_{p}": p for p in permanent}
+        data.update(
+            choice=choice,
+            action="preview",
+            player_13=19,
+            captain=8,
+            starters=[1, 17, 4, 5, 8, 9, 10, 11, 13, 14, 15],
+        )
+        preview = client.post(url, data)
+        xi = [19 if p == 13 else p for p in data["starters"]]
+        expected = sum(planner.scores[1][p] for p in [*xi, 8])
+        assert preview.context["points"] == pytest.approx(expected)
+        assert (
+            preview.context["form"].remaining == 0
+            and not DecisionRecord.objects.exists()
+        )
+        for invalid, error in (
+            ({"player_14": 27}, "over budget"),
+            ({"player_13": 23}, "at most 3 from each club"),
+            ({"player_14": 19}, "15 different players"),
+            ({"captain": 12}, "captain from the starting XI"),
+            ({"starters": [*data["starters"][:-1], 2]}, "one goalkeeper"),
+            ({"player_13": 18}, "Select a valid choice"),
+        ):
+            rejected = client.post(url, {**data, **invalid, "action": "save"})
+            assert error.encode() in rejected.content
+            assert not DecisionRecord.objects.exists()
+        wrong_week = reverse("rivals:decisions.window.free_hit", args=[11])
+        assert client.post(wrong_week, data).status_code == 302
+        assert not DecisionRecord.objects.exists()
+        assert client.post(url, {**data, "action": "save"}).url == reverse(
+            "rivals:decisions"
+        )
+        record = DecisionRecord.objects.get()
+        saved = record.snapshot["window"]
+        week = saved["rows"][1]
+        assert (
+            week["xi"] == xi
+            and week["captain"] == 8
+            and week["points"] == pytest.approx(expected)
+        )
+        assert week["ids"] == sorted((set(permanent) - {13}) | {19})
+        assert week["bank"] == route["rows"][0]["bank"] and week["hit"] == 0
+        assert (
+            saved["rows"][:1] + saved["rows"][2:]
+            == route["rows"][:1] + route["rows"][2:]
+        )
+        assert saved["total"] == pytest.approx(
+            route["total"] + preview.context["difference"]
+        )
+        assert (
+            record.snapshot["report"]["baseline"]["points"]
+            == result["baseline"]["total"]
+        )
+
+        # The saved pitch is editable even before the worker republishes this choice.
+        pitch = client.get(reverse("rivals:decisions.preview"))
+        token = pitch.context["free_hit_token"]
+        assert token and url.encode() in pitch.content
+        reopened = client.post(url, {"choice": token}).context["form"]
+        assert reopened.initial["captain"] == 8 and 19 in reopened.initial["starters"]
+        api.fetch_bootstrap_static.return_value["elements"][18]["now_cost"] += 1
+        stale = client.post(url, {**data, "action": "save"}, follow=True)
+        assert b"Your forecast changed" in stale.content
+        record.refresh_from_db()
+        assert record.snapshot["window"] == saved
+
+
 @pytest.mark.parametrize("select_personal", [True, False])
 def test_gameweek_outlook_follows_saved_free_hit_path(
     client, manager, api, current_history, select_personal
@@ -602,6 +724,11 @@ def test_gameweek_outlook_follows_saved_free_hit_path(
             and summary["gain"] == personal["gain"]
         )
         token = options[0 if select_personal else 1]["token"]
+        editor = client.post(
+            reverse("rivals:decisions.window.free_hit", args=[11]), {"choice": token}
+        )
+        assert editor.context["form"].initial["starters"] == route["rows"][0]["xi"]
+        assert editor.context["points"] == route["rows"][0]["points"]
         response = client.post(
             reverse("rivals:decisions.window.save"), {"choice": token}
         )

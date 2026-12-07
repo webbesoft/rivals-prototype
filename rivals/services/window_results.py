@@ -1,5 +1,6 @@
 """Share the same forecast and route publication between planner surfaces."""
 
+from django.core import signing
 from django.db import transaction
 from django.utils import timezone
 
@@ -11,6 +12,12 @@ from .window_planner import CHIP_NAMES, FREE_HIT, VERSION, WindowPlanner
 
 def search_key(frame, pin):
     return digest([frame, pin])
+
+
+def window_choice_token(publication, choice_hash):
+    return signing.dumps(
+        [publication.user_id, publication.pk, choice_hash], salt="window-plan"
+    )
 
 
 def planning_revision(user_id, team_id):

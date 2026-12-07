@@ -107,6 +107,85 @@ class LineupInputForm(forms.Form):
         return cleaned
 
 
+class FreeHitForm(forms.Form):
+    starters = forms.TypedMultipleChoiceField(
+        coerce=int, widget=forms.CheckboxSelectMultiple, required=False
+    )
+    captain = forms.TypedChoiceField(coerce=int, widget=forms.RadioSelect)
+
+    def __init__(self, data, *, planner, state, row, clubs):
+        from rivals.services.decision_engine import POSITIONS
+
+        super().__init__(data)
+        self.planner, self.state = planner, state
+        players = planner.players
+        week = planner.weeks.index(row["gameweek"])
+        prices, budget = planner.free_hit_budget(
+            state.squad, state.discounts, state.bank
+        )
+        self.budget = budget / 10
+        self.prices = prices
+        self.remaining = (budget - sum(prices[p] for p in row["ids"])) / 10
+        self.slot_ids = sorted(
+            row["ids"],
+            key=lambda p: (
+                players[p]["pos"],
+                p not in row["xi"],
+                players[p]["name"],
+                p,
+            ),
+        )
+        roles = [(p, players[p]["name"]) for p in self.slot_ids]
+        self.fields["starters"].choices = self.fields["captain"].choices = roles
+        self.initial.update(starters=row["xi"], captain=row["captain"])
+        choices = {pos: [] for pos in POSITIONS}
+        for pid, player in sorted(
+            players.items(), key=lambda item: (item[1]["name"], item[0])
+        ):
+            if player["buy"] or pid in state.squad:
+                label = f"{player['name']} · {clubs.get(player['club'], player['club'])} · £{prices[pid] / 10:.1f}m · {player['scores'][week]:.1f} pts"
+                choices[player["pos"]].append((pid, label))
+        for slot in self.slot_ids:
+            pos = players[slot]["pos"]
+            locked = slot in planner.unknown_sales
+            self.fields[f"player_{slot}"] = forms.TypedChoiceField(
+                label=f"{POSITIONS[pos]} · {players[slot]['name']}",
+                choices=[
+                    c
+                    for c in choices[pos]
+                    if c[0] == slot
+                    or (not locked and c[0] not in planner.unknown_sales)
+                ],
+                initial=slot,
+                coerce=int,
+                disabled=locked,
+            )
+
+    def slots(self):
+        return zip(
+            (self[f"player_{p}"] for p in self.slot_ids),
+            self["starters"].subwidgets,
+            self["captain"].subwidgets,
+            strict=True,
+        )
+
+    def clean(self):
+        cleaned = super().clean()
+        if self.errors:
+            return cleaned
+        picks = {p: cleaned[f"player_{p}"] for p in self.slot_ids}
+        ids = list(picks.values())
+        xi = [picks[p] for p in cleaned["starters"]]
+        captain = picks[cleaned["captain"]]
+        try:
+            self.planner.validate_free_hit(self.state, ids, (xi, captain))
+        except ValueError as error:
+            raise forms.ValidationError(str(error)) from error
+        self.remaining = self.budget - sum(self.prices[p] for p in ids) / 10
+        cleaned["selection"] = {"ids": ids, "xi": xi, "captain": captain}
+        return cleaned
+
+
 class DecisionInputForm(PlanningInputForm):
     season = forms.CharField(widget=forms.HiddenInput)
     gameweek = forms.IntegerField(widget=forms.HiddenInput)

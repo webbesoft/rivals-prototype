@@ -25,7 +25,7 @@ from rivals.services.saved_window import (
     saved_squad_rows,
     selected_decision,
 )
-from rivals.services.window_results import published, saved_route
+from rivals.services.window_results import published, saved_route, window_choice_token
 from rivals.services.planner_presentation import planner_pitch_weeks, saved_pitch_weeks
 from rivals.services.ai_credentials import configured
 from rivals.models import DecisionRecord, Team, TeamPlanningInput
@@ -85,6 +85,7 @@ def outlook_context(engine, report, manual=None):
             frame = None
             warning = ""
             current = False
+            free_hit_token = None
             base = published(engine.user)
             if (
                 base
@@ -95,11 +96,14 @@ def outlook_context(engine, report, manual=None):
                 frame = base.frame
                 if route and current:
                     rows = route["rows"]
+                if route and any(r.get("chip") == "freehit" for r in rows):
+                    free_hit_token = window_choice_token(base, saved.fingerprint)
                 if not current:
                     warning = ""
             weeks = saved_pitch_weeks(engine, rows, frame)
             return {
                 "window_outlook": True,
+                "free_hit_token": free_hit_token,
                 "outlook_at_save_time": not current or bool(warning),
                 "route_weeks": weeks,
                 "route_warning": (
