@@ -1,10 +1,13 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_POST
 
+from accounts.passwordless import safe_next
 from core.rate_limits import rate_limit
 from rivals.models import MiniLeague
 from rivals.services.access_service import accessible_leagues
@@ -66,8 +69,17 @@ def mini_league_show(request, mini_league_id):
     )
 
     page = Paginator(standings, 100).get_page(request.GET.get("page"))
+    user_standing_page = 1
+    if user_standing and page.paginator.num_pages > 1:
+        before_team = standings.filter(
+            Q(current_rank__lt=user_standing.current_rank)
+            | Q(current_rank=user_standing.current_rank, pk__lt=user_standing.pk)
+        ).count()
+        user_standing_page = before_team // page.paginator.per_page + 1
     standings = page.object_list
-    tracked_team_ids = set(request.user.tracked_teams.values_list("team_id", flat=True))
+    tracked_team_ids = set(
+        request.user.tracked_teams.filter(active=True).values_list("team_id", flat=True)
+    )
 
     # Attach projected metrics to standings objects for convenient template access
     for standing in standings:
@@ -93,6 +105,7 @@ def mini_league_show(request, mini_league_id):
             "standings": standings,
             "standings_page": page,
             "user_standing": user_standing,
+            "user_standing_page": user_standing_page,
             "league_projection": league_projection,
             "user_league_projection": user_league_projection,
             "tracked_team_ids": tracked_team_ids,
@@ -146,7 +159,7 @@ def mini_league_store(request):
         messages.error(request, "Could not add the league. Please try again.")
         return redirect("rivals:minileagues.create")
 
-    messages.success(request, "Mini-league added successfully!")
+    messages.success(request, "Mini-league added.")
     return redirect("rivals:minileagues.show", mini_league_id=mini_league.pk)
 
 
@@ -204,5 +217,8 @@ def mini_league_track(request, mini_league_id, page_number, entry_id, *, compare
 
         enqueue_squad(team, context["season"], context["scoring_gameweek"])
         return redirect("rivals:teams.compare", team_id=team.pk)
-    messages.success(request, "Team is now being tracked.")
-    return redirect("rivals:teams.show", team_id=team.pk)
+    messages.success(request, f"You’re tracking {team.team_name}.")
+    next_url = safe_next(
+        request, request.POST.get("next", reverse("rivals:teams.show", args=[team.pk]))
+    )
+    return redirect(next_url)

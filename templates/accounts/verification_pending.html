@@ -1,16 +1,15 @@
 <c-layouts.base title="Verify your email - RivalSpy">
   <div class="app-auth">
     <div class="app-auth-intro">
-      <p class="app-kicker">One more thing before kick-off</p>
-      <h1 class="app-page-title">Check your inbox.<br><em>Then join the chase.</em></h1>
-      <p class="app-lede">Verify your email address to finish setting up your RivalSpy account.</p>
+      <h1 class="app-page-title">Verify your email</h1>
+      <p class="app-lede">Open the verification link to activate your account.</p>
     </div>
     <section class="app-panel app-auth-card" aria-labelledby="verification-title">
-      <h2 id="verification-title" class="app-section-title">Verify your email</h2>
+      <h2 id="verification-title" class="app-section-title">Check your inbox</h2>
       {% include 'partials/account_messages.html' %}
       <p class="app-lede">We’ve sent a verification link to:</p>
       <p class="app-verify-email">{{ email }}</p>
-      <p class="app-lede">Open the link to activate your account. If it hasn’t arrived, check your spam folder or request another email.</p>
+      <p class="app-lede">If the email hasn’t arrived, check your spam folder or request another link.</p>
       <form method="POST" action="{% url 'accounts:resend_verification' %}" class="app-form" style="margin-top:24px">
         {% csrf_token %}
         <button type="submit" class="app-primary-button">Resend verification email</button>

@@ -1,12 +1,12 @@
-<div data-window-results>
+<div id="window-results" tabindex="-1" data-window-results>
   {% if waiting %}
-    <p class="window-status" role="status">{% if retrying %}Waiting for updated squad data.{% else %}Preparing your first plan.{% endif %}</p>
-    <span hx-get="{% url 'rivals:decisions.window' %}" hx-trigger="load delay:20s" hx-target="#window-planner" hx-swap="outerHTML"></span>
-  {% elif error %}<p class="window-status" role="status">{{ error }}</p>
+    <p class="window-status" role="status">{% if retrying %}Waiting for your latest squad.{% else %}Preparing your first plan.{% endif %}</p>
+    <span hx-get="{% url 'rivals:decisions.window' %}{% if query %}?{{ query }}{% endif %}" hx-trigger="load delay:20s" hx-target="#window-planner" hx-swap="outerHTML"></span>
+  {% elif error %}<p class="window-status" role="status">{{ error }} {% if needs_team %}<a href="{% url 'accounts:onboarding' %}">Connect team</a>{% else %}<a href="{% url 'rivals:decisions.journal' %}">Saved plans</a>{% endif %}</p>
   {% else %}
     <p class="window-meta">GW{{ week }}–{{ end }} <span>·</span> Calculated {{ prepared|date:"D j M H:i T" }}</p>
-    {% if pin_pending %}<p role="status" class="window-status">Calculating your pinned path. Your published plan is available below.</p>{% endif %}
-    {% if no_match %}<p role="status" class="window-status">The search found no legal path for these pins. Try a different player, week or chip.</p>{% endif %}
+    {% if pin_pending %}<p role="status" class="window-status">Calculating your choices. The plans below show the existing recommendations.</p>{% endif %}
+    {% if no_match %}<p role="status" class="window-status">No plan fits these choices. Change the player, gameweek or chip.</p>{% endif %}
     {% if pin_error %}<p role="alert" class="window-status">{{ pin_error }}</p>{% endif %}
     {% if warning %}<p role="status" class="window-status">{{ warning }}</p>{% endif %}
     {% for route in routes %}
@@ -15,11 +15,11 @@
           <div>
             <h3 class="rv-eyebrow">{{ route.label }}</h3>
             <p class="window-action">{% include "partials/window_action.html" with first=route.rows.0 only %}</p>
-            <span class="window-caption">GW{{ week }} decision</span>
+            <span class="window-caption">GW{{ route.rows.0.gameweek }} decision</span>
           </div>
           <dl class="window-scores">
-            <div><dt>GW{{ week }}–{{ end }} points</dt><dd>{{ route.total|floatformat:1 }}</dd></div>
-            <div><dt>Gain vs hold</dt><dd>{{ route.gain|stringformat:"+.1f" }}</dd></div>
+            <div><dt>GW{{ route.rows.0.gameweek }}–{% with last=route.rows|last %}{{ last.gameweek }}{% endwith %} points</dt><dd>{{ route.total|floatformat:1 }}</dd></div>
+            <div><dt>Gain after hits vs holding</dt><dd>{{ route.gain|stringformat:"+.1f" }}</dd></div>
           </dl>
         </header>
         {% for fh in route.free_hit_comparisons %}
@@ -31,7 +31,7 @@
         {% if route.gap > 0 %}<p class="window-gap">{% if route.gap < 0.05 %}Less than 0.1{% else %}{{ route.gap|floatformat:1 }}{% endif %} pts behind the leading path</p>{% endif %}
         <details class="window-disclosure" {% if forloop.first %}open{% endif %}>
           <summary>Weekly transfers and chips</summary>
-          {% include "partials/window_weeks.html" with rows=route.rows %}
+          {% include "partials/window_weeks.html" with rows=route.editor_rows %}
         </details>
         {% if route.trail %}<details class="window-disclosure">
           <summary>Fixtures, projected points and lineup roles</summary>
@@ -41,22 +41,23 @@
           </table></div>
         </details>{% endif %}
         {% if route.token or route.free_hit_token %}<form class="window-path-footer" method="post" action="{% url 'rivals:decisions.window.save' %}{% if query %}?{{ query }}{% endif %}">{% csrf_token %}
+          {% if edit_plan %}<input type="hidden" name="plan" value="{{ edit_plan.pk }}"><input type="hidden" name="revision" value="{{ edit_plan.fingerprint }}">{% endif %}
           <input type="hidden" name="choice" value="{% firstof route.token route.free_hit_token %}">
-          {% for w in route.rows %}{% if w.chip == 'freehit' %}<button class="app-secondary-button" formaction="{% url 'rivals:decisions.window.free_hit' w.gameweek %}">Edit GW{{ w.gameweek }} Free Hit</button>{% endif %}{% endfor %}
-          {% if route.token %}<button class="app-secondary-button">{% if has_window_plan %}Update saved path{% else %}Save this path{% endif %}</button>{% endif %}
+          {% for w in route.rows %}{% if w.chip == 'freehit' and w.gameweek in weeks %}<button class="app-secondary-button" formaction="{% url 'rivals:decisions.window.free_hit' w.gameweek %}{% if edit_query %}?{{ edit_query }}{% endif %}">Edit GW{{ w.gameweek }} Free Hit</button>{% endif %}{% endfor %}
+          {% if route.token %}<button class="app-secondary-button">{% if edit_plan or has_window_plan %}Save and use plan{% else %}Use this plan{% endif %}</button>{% endif %}
         </form>{% endif %}
       </article>
     {% endfor %}
     <div class="window-reference">
       {% if timings %}<details class="window-disclosure"><summary>Compare chip dates</summary>
-        <p>Projected window points with each chip date fixed. Select a gameweek to see its transfer path.</p>
+        <p>Choose a gameweek to compare plans for that chip date.</p>
         <div class="window-scroll" tabindex="0" role="region" aria-label="Chip timing comparisons"><table class="window-table"><thead><tr><th scope="col">Chip</th><th scope="col">Week</th><th class="num" scope="col">Window points</th><th class="num" scope="col">Behind leader</th><th scope="col">Other chip</th></tr></thead><tbody>
-        {% for t in timings %}<tr><th scope="row">{{ t.name }}</th><td><a data-chip-date href="{% url 'rivals:decisions' %}?chip={{ t.chip }}&amp;week={{ t.week }}" hx-get="{% url 'rivals:decisions.window' %}?chip={{ t.chip }}&amp;week={{ t.week }}" hx-target="#window-planner" hx-swap="outerHTML">GW{{ t.week }}</a></td><td class="num">{{ t.total|floatformat:1 }}</td><td class="num">{{ t.gap|floatformat:1 }}</td><td>{% if t.other %}{{ t.other_name }} · GW{{ t.other }}{% else %}Unused in this chip window{% endif %}</td></tr>{% endfor %}
+        {% for t in timings %}<tr><th scope="row">{{ t.name }}</th><td><a data-chip-date href="{% url 'rivals:decisions' %}?ahead=1&amp;chip={{ t.chip }}&amp;week={{ t.week }}{% if edit_query %}&amp;{{ edit_query }}{% endif %}#window-planner" hx-get="{% url 'rivals:decisions.window' %}?chip={{ t.chip }}&amp;week={{ t.week }}{% if edit_query %}&amp;{{ edit_query }}{% endif %}" hx-target="#window-planner" hx-swap="outerHTML">GW{{ t.week }}</a></td><td class="num">{{ t.total|floatformat:1 }}</td><td class="num">{{ t.gap|floatformat:1 }}</td><td>{% if t.other %}{{ t.other_name }} · GW{{ t.other }}{% else %}Unused in this chip window{% endif %}</td></tr>{% endfor %}
         </tbody></table></div>
       </details>{% endif %}
       <details class="window-disclosure"><summary>Hold permanent squad <span>{{ baseline.total|floatformat:1 }} pts</span></summary>{% include "partials/window_weeks.html" with rows=baseline.rows %}</details>
     </div>
-    <p class="window-meta">Gains include hits and compare against holding with optimised chips. Transfers use current prices. Bank refers to the permanent squad.</p>
+    <p class="window-meta">Gains compare each plan with keeping your squad and using chips on the best projected dates. Transfers use current prices. Bank shows your permanent squad’s balance.</p>
     {% if pending %}<span class="window-meta" hx-get="{% url 'rivals:decisions.window' %}?partial=1&amp;{{ query }}" hx-trigger="load delay:20s" hx-target="closest [data-window-results]" hx-swap="outerHTML" role="status">{% if retrying %}Refresh delayed. Showing the latest completed plan.{% else %}Updating your plan…{% endif %}</span>{% endif %}
   {% endif %}
 </div>

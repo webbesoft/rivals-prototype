@@ -4,9 +4,8 @@
     <a class="briefing-detail-back" href="{% url 'accounts:gemini' %}"><span aria-hidden="true">←</span> Back to AI briefings</a>
     <header class="briefing-detail-heading">
       <div>
-        <p class="app-kicker">The deadline edition · {{ digest.season }}</p>
+        <p class="app-kicker">{{ digest.season }}</p>
         <h1 class="app-page-title">Your GW{{ digest.gameweek }} briefing</h1>
-        <p class="app-lede">Your squad, your rivals and the decisions before the deadline.</p>
       </div>
       <span class="briefing-state-badge {% if digest.status_label == 'Sent' or digest.status_label == 'Preview ready' %}is-ready{% elif digest.status_label == 'Could not prepare' or digest.status_label == 'Could not send' or digest.status_label == 'Delivery unconfirmed' or digest.status_label == 'Skipped' %}is-stopped{% elif digest.is_processing %}is-processing{% endif %}"><span aria-hidden="true"></span>{{ digest.status_label }}</span>
     </header>
@@ -24,28 +23,28 @@
         </div>
         <div class="briefing-status-copy" role="status" aria-live="polite" aria-atomic="true">
           {% if digest.status_label == 'Sent' %}
-          <h2 id="briefing-status-title">Your briefing is in.</h2>
+          <h2 id="briefing-status-title">Briefing sent</h2>
           <p>Sent{% if digest.recipient %} to <strong>{{ digest.recipient }}</strong>{% endif %}. Open the preview here or catch up in your inbox before the deadline.</p>
           {% elif digest.status_label == 'Preview ready' %}
-          <h2 id="briefing-status-title">Your next move is ready.</h2>
-          <p>Your forecast and priorities are ready to read. Open the email preview to see the full briefing.</p>
+          <h2 id="briefing-status-title">Your preview is ready</h2>
+          <p>Open the email preview to read your briefing.</p>
           {% elif digest.status_label == 'Sending' %}
           <h2 id="briefing-status-title">Sending your briefing.</h2>
-          <p>Your forecast and priorities are prepared. We're sending the email to your verified address.</p>
+          <p>We’re sending the email to your verified address.</p>
           {% elif digest.status_label == 'Ready to send' %}
-          <h2 id="briefing-status-title">Prepared. Next stop, your inbox.</h2>
-          <p>Your forecast and priorities are ready. Your email is waiting to be sent; you can open the preview now.</p>
+          <h2 id="briefing-status-title">Ready to send</h2>
+          <p>Your email is in the queue. You can read the preview now.</p>
           {% elif digest.status_label == 'Waiting to retry' %}
           <h2 id="briefing-status-title">We'll try again shortly.</h2>
           <p>Preparation couldn't finish this time. We'll retry automatically while there's still time before the deadline.</p>
           {% elif digest.status_label == 'Scheduled' %}
-          <h2 id="briefing-status-title">Set for your gameweek.</h2>
+          <h2 id="briefing-status-title">Briefing scheduled</h2>
           <p>Your briefing is scheduled for {{ digest.scheduled_for|date:"D j M, H:i T" }}. We'll prepare it closer to delivery so it uses the latest available squad data.</p>
           {% elif digest.status_label == 'Could not prepare' %}
           <h2 id="briefing-status-title">We couldn't prepare this briefing.</h2>
-          <p>Your transfer plan is still available. Head back to AI briefings to check your settings or request another preview.</p>
+          <p><a class="underline" href="{% url 'accounts:gemini' %}#briefing-preview-heading">Request another preview</a>.</p>
           {% elif digest.status_label == 'Could not send' %}
-          <h2 id="briefing-status-title">Prepared, but not delivered.</h2>
+          <h2 id="briefing-status-title">Email delivery failed</h2>
           <p>We couldn't send this email. You can still read the preview here and check your delivery settings in AI briefings.</p>
           {% elif digest.status_label == 'Delivery unconfirmed' %}
           <h2 id="briefing-status-title">Check your inbox.</h2>
@@ -54,7 +53,7 @@
           <h2 id="briefing-status-title">This briefing was skipped.</h2>
           <p>This briefing won't be sent. Your transfer plan and AI briefing settings are still available.</p>
           {% else %}
-          <h2 id="briefing-status-title">Getting your gameweek ready.</h2>
+          <h2 id="briefing-status-title">Preparing your briefing</h2>
           <p>We're preparing your squad forecast and priorities. This usually takes about a minute. You can keep planning while we work.</p>
           {% endif %}
         </div>

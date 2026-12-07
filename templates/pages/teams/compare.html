@@ -7,7 +7,7 @@
   {% if comparison.error %}
   <div class="rv-empty" role="status"><h1>Comparison unavailable</h1><p>{{ comparison.error }}</p><a class="app-secondary-button" href="{% url 'rivals:teams.show' rival_team.id %}">Back to rival squad</a></div>
   {% else %}
-  <header class="rv-page-heading"><div><p class="rv-eyebrow">The matchup / Published squads{% if comparison.current_gameweek %} / GW{{ comparison.current_gameweek }}{% endif %}</p><h1>Read the rivalry.</h1></div><div class="rv-page-actions"><a href="{% url 'rivals:teams.show' rival_team.id %}">Rival squad <c-components.icon name="arrow-up-right" /></a><a href="{% url 'rivals:teams.show' my_team.id %}">My squad <c-components.icon name="arrow-up-right" /></a></div></header>
+  <header class="rv-page-heading"><div><p class="rv-eyebrow">Published squads{% if comparison.current_gameweek %} / GW{{ comparison.current_gameweek }}{% endif %}</p><h1>{{ my_team.team_name }} vs {{ rival_team.team_name }}</h1></div><div class="rv-page-actions"><a href="{% url 'rivals:teams.show' rival_team.id %}">Rival squad <c-components.icon name="arrow-up-right" /></a><a href="{% url 'rivals:teams.show' my_team.id %}">My squad <c-components.icon name="arrow-up-right" /></a></div></header>
 
   {% if comparison.season_totals %}
     {% include "partials/comparison_scoreboard.html" with my_points=comparison.season_totals.mine|default_if_none:my_team.current_total_points rival_points=comparison.season_totals.rival|default_if_none:rival_team.current_total_points %}
@@ -16,13 +16,13 @@
   {% endif %}
 
   <section class="rv-forecast" aria-labelledby="forecast-heading">
-    <div><p class="rv-eyebrow">Looking ahead{% if comparison.current_gameweek %} / GW{{ comparison.current_gameweek|add:1 }}{% endif %}</p><h2 id="forecast-heading">Can the gap move?</h2><p>Squad estimates for the next gameweek. These are forecasts, separate from the season scores above.</p></div>
+    <div><p class="rv-eyebrow">Looking ahead{% if comparison.current_gameweek %} / GW{{ comparison.current_gameweek|add:1 }}{% endif %}</p><h2 id="forecast-heading">Projected gameweek points</h2></div>
     <dl class="rv-forecast-values"><div><dt>Your expected points</dt><dd>{{ comparison.projected_gw_outcome.my_expected|floatformat:1|default:"—" }}</dd></div><div><dt>Rival expected points</dt><dd>{{ comparison.projected_gw_outcome.rival_expected|floatformat:1|default:"—" }}</dd></div><div><dt>Projected difference</dt><dd>{% if comparison.projected_gw_outcome %}{% if comparison.projected_gw_outcome.difference > 0 %}+{% endif %}{{ comparison.projected_gw_outcome.difference|floatformat:1 }}{% else %}—{% endif %}</dd></div></dl>
-    <p class="rv-footnote">Based on rolling form, fixture difficulty and player selection rates. Estimates are not a guaranteed points swing or a breakdown of past results.</p>
+    <p class="rv-footnote">Estimates use recent form, fixture difficulty and player selection rates.</p>
   </section>
 
   <section id="captain-matchup" class="rv-section" aria-labelledby="captain-heading">
-    <header class="rv-section-heading"><div><p class="rv-eyebrow">01 / The armband</p><h2 id="captain-heading">The captain choices.</h2></div><p>From the published squads.<br>Estimates include the 2× captain multiplier.</p></header>
+    <header class="rv-section-heading"><div><h2 id="captain-heading">Captains</h2></div><p>Estimates include double captain points.</p></header>
     <div class="rv-captain-duel">
       <article><span class="rv-eyebrow">Your captain</span>{% if comparison.captaincy.mine %}<h3>{{ comparison.captaincy.mine.name }} <span class="rv-armband" aria-label="Captain">C</span></h3><p><strong>{{ comparison.captaincy.mine.expected_points|floatformat:1 }}</strong> estimated captain pts</p>{% else %}<h3>Not available</h3><p>No captain available in the published squad.</p>{% endif %}</article>
       <div class="rv-duel-divider" aria-hidden="true">v</div>
@@ -31,7 +31,7 @@
   </section>
 
   <section id="squad-differences" class="rv-section" aria-labelledby="positions-heading">
-    <header class="rv-section-heading"><div><p class="rv-eyebrow">02 / Across the squad</p><h2 id="positions-heading">Where each side has an edge.</h2></div><p>Projected player points by position.<br>These totals are not isolated differential-player gains.</p></header>
+    <header class="rv-section-heading"><div><h2 id="positions-heading">Projected points by position</h2></div><p>Totals include players you both own.</p></header>
     <div class="rv-table-scroll"><table class="rv-table"><caption class="rv-sr-only">Squad estimates by position</caption><thead><tr><th scope="col">Position</th><th scope="col">Your squad</th><th scope="col">Rival squad</th><th scope="col">Difference</th></tr></thead><tbody>
       {% for pos in comparison.position_comparisons %}<tr><th scope="row">{{ pos.position }}</th><td>{{ pos.my_team_expected|floatformat:1 }} xP</td><td>{{ pos.rival_team_expected|floatformat:1 }} xP</td><td class="{% if pos.advantage == 'mine' %}rv-positive{% endif %}">{% if pos.my_team_expected > pos.rival_team_expected %}+{{ pos.my_team_expected|subtract:pos.rival_team_expected|floatformat:1 }}{% elif pos.my_team_expected < pos.rival_team_expected %}−{{ pos.rival_team_expected|subtract:pos.my_team_expected|floatformat:1 }}{% else %}0.0{% endif %}</td></tr>{% empty %}<tr><td colspan="4">Position estimates are unavailable.</td></tr>{% endfor %}
     </tbody></table></div>
@@ -39,18 +39,18 @@
   </section>
 
   <section id="fixture-matchup" class="rv-section" aria-labelledby="fixture-heading">
-    <header class="rv-section-heading"><div><p class="rv-eyebrow">03 / The run ahead</p><h2 id="fixture-heading">Whose fixtures open up?</h2></div><p>Next 6 gameweeks / Average squad FDR<br>1 = easier · 5 = harder</p></header>
+    <header class="rv-section-heading"><div><h2 id="fixture-heading">Fixtures</h2></div><p>Average fixture difficulty over the next 6 gameweeks<br>1 = easier · 5 = harder</p></header>
     <div class="rv-fixture-duel"><div><h3>Your squad</h3>{% include "partials/fixture_schedule_bars.html" with schedule=comparison.fixture_schedules.mine %}</div><div><h3>Rival squad</h3>{% include "partials/fixture_schedule_bars.html" with schedule=comparison.fixture_schedules.rival %}</div></div>
   </section>
 
   <section id="transfer-matchup" class="rv-section" aria-labelledby="transfer-heading">
-    <header class="rv-section-heading"><div><p class="rv-eyebrow">04 / Possible moves</p><h2 id="transfer-heading">What could change next?</h2></div><a class="app-secondary-button" href="{% url 'rivals:decisions' %}">Compare a plan with holding <c-components.icon name="arrow-up-right" /></a></header>
-    <p class="rv-section-note">Model suggestions from each published squad. Rival transfers are unknown; these are possibilities, not detected or confirmed moves. Check affordability and transfer costs in the planner.</p>
-    <div class="rv-transfer-duel"><div><h3>Your transfer options</h3>{% include "partials/rivalry_transfer_routes.html" with recommendations=comparison.transfer_recommendations.mine %}</div><div><h3>Possible rival options</h3>{% include "partials/rivalry_transfer_routes.html" with recommendations=comparison.transfer_recommendations.rival %}</div></div>
+    <header class="rv-section-heading"><div><h2 id="transfer-heading">Possible transfers</h2></div><a class="app-secondary-button" href="{% url 'rivals:decisions' %}">Compare transfers <c-components.icon name="arrow-up-right" /></a></header>
+    <p class="rv-section-note">Suggestions use the published squads. Your rival’s next transfers are unknown. Check prices and hits in the planner.</p>
+    <div class="rv-transfer-duel"><div><h3>Your transfer options</h3>{% include "partials/rivalry_transfer_routes.html" with recommendations=comparison.transfer_recommendations.mine %}</div><div><h3>Possible rival transfers</h3>{% include "partials/rivalry_transfer_routes.html" with recommendations=comparison.transfer_recommendations.rival %}</div></div>
   </section>
 
-  {% if comparison.key_insights %}<section class="rv-section" aria-labelledby="insights-heading"><header class="rv-section-heading"><div><p class="rv-eyebrow">The analytical brief</p><h2 id="insights-heading">What else stands out.</h2></div></header><ul class="rv-insights">{% for insight in comparison.key_insights %}<li><c-components.icon name="arrow-up-right" />{{ insight }}</li>{% endfor %}</ul></section>{% endif %}
-  <details class="rv-details"><summary>The season ledger</summary><div class="rv-table-scroll"><table class="rv-table"><caption class="rv-sr-only">Season rank and squad finances</caption><thead><tr><th scope="col">Metric</th><th scope="col">You</th><th scope="col">Rival</th></tr></thead><tbody><tr><th scope="row">Overall rank</th><td>{% if my_team.current_overall_rank %}#{{ my_team.current_overall_rank|intcomma }}{% else %}—{% endif %}</td><td>{% if rival_team.current_overall_rank %}#{{ rival_team.current_overall_rank|intcomma }}{% else %}—{% endif %}</td></tr><tr><th scope="row">Squad value</th><td>£{{ my_team.value_in_millions|floatformat:1 }}m</td><td>£{{ rival_team.value_in_millions|floatformat:1 }}m</td></tr><tr><th scope="row">In the bank</th><td>£{{ my_team.bank_in_millions|floatformat:1 }}m</td><td>£{{ rival_team.bank_in_millions|floatformat:1 }}m</td></tr></tbody></table></div></details>
+  {% if comparison.key_insights %}<section class="rv-section" aria-labelledby="insights-heading"><header class="rv-section-heading"><div><h2 id="insights-heading">Other squad differences</h2></div></header><ul class="rv-insights">{% for insight in comparison.key_insights %}<li><c-components.icon name="arrow-up-right" />{{ insight }}</li>{% endfor %}</ul></section>{% endif %}
+  <details class="rv-details"><summary>Season rank and squad finances</summary><div class="rv-table-scroll"><table class="rv-table"><caption class="rv-sr-only">Season rank and squad finances</caption><thead><tr><th scope="col">Metric</th><th scope="col">You</th><th scope="col">Rival</th></tr></thead><tbody><tr><th scope="row">Overall rank</th><td>{% if my_team.current_overall_rank %}#{{ my_team.current_overall_rank|intcomma }}{% else %}—{% endif %}</td><td>{% if rival_team.current_overall_rank %}#{{ rival_team.current_overall_rank|intcomma }}{% else %}—{% endif %}</td></tr><tr><th scope="row">Squad value</th><td>£{{ my_team.value_in_millions|floatformat:1 }}m</td><td>£{{ rival_team.value_in_millions|floatformat:1 }}m</td></tr><tr><th scope="row">In the bank</th><td>£{{ my_team.bank_in_millions|floatformat:1 }}m</td><td>£{{ rival_team.bank_in_millions|floatformat:1 }}m</td></tr></tbody></table></div></details>
   <p class="rv-footnote">Analysis generated: {{ comparison.analysis_timestamp|local_datetime|default:"Not available" }}. Squad and season updates may arrive at different times.</p>
   {% endif %}
 </div>

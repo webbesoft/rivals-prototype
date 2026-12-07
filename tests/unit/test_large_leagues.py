@@ -332,7 +332,9 @@ def test_dashboard_displays_published_rank_and_no_large_league_projection(manage
     assert membership.total_teams == 40000
     assert membership.rank_snapshot.current_rank == 7500
     html = response.content.decode()
-    assert html.count(league.name) == 1
+    assert html.split('id="watchlist"')[0].count(league.name) == 1
+    league_url = reverse("rivals:minileagues.show", args=[league.pk])
+    assert f'href="{league_url}">Open {league.name}</a>' in html
     assert "#7,500" in html
     assert 'class="league-change gain"' in html
     assert "Up </span>500" in html
@@ -397,8 +399,11 @@ def test_tracking_from_cached_page_only_creates_the_selected_team(manager):
         patch("requests.get", side_effect=AssertionError("Tracking only queues")),
     ):
         assert client.get(url).status_code == 405
-        assert client.post(url).status_code == 302
+        table = reverse("rivals:minileagues.show", args=[league.pk]) + "?section=table&standings_page=150#team-456"
+        assert client.post(url, {"next": table}).url == table
+        visible = large_league_context(user, league, CONTEXT, {"section": "table", "standings_page": "150"})
     team = Team.objects.get(fpl_team_id="456")
+    assert next(row for row in visible["visible_rows"] if row["entry"] == 456)["tracked_team_id"] == team.pk
     assert TrackedTeam.objects.filter(user=user, team=team, active=True).exists()
     assert SyncState.objects.get(key=f"profile:{team.pk}").status == "queued"
     assert Team.objects.count() == 2

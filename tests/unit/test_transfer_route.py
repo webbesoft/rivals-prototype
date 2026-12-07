@@ -29,7 +29,7 @@ def test_buy_choices_are_empty_until_a_sell_player_is_selected(manager, api):
     form = DecisionInputForm(engine=engine)
 
     for index in (1, 2):
-        assert list(form.fields[f"in_{index}"].choices) == [("", "No move")]
+        assert list(form.fields[f"in_{index}"].choices) == [("", "Choose a player to sell first")]
 
 
 def test_saved_routes_keep_their_buy_selection_and_matching_choices(manager, api):
@@ -68,7 +68,7 @@ def test_invalid_sell_values_do_not_offer_buys(manager, api, outgoing):
     data.update(out_1=outgoing)
     form = DecisionInputForm(data, engine=engine)
 
-    assert list(form.fields["in_1"].choices) == [("", "No move")]
+    assert list(form.fields["in_1"].choices) == [("", "Choose a player to sell first")]
 
 
 def test_editor_includes_the_player_catalog_for_changing_sell_positions(manager, api):
@@ -98,9 +98,9 @@ def test_route_labels_include_clubs_and_the_active_forecast_difference(
         sum(engine.projections[18].values()) - sum(engine.projections[8].values()), 1
     )
     assert dict(form.fields["in_1"].choices)[18] == (
-        f"Player 18 · Club 6 · {difference:+.1f} xPts"
+        f"Player 18 · Club 6 · {difference:+.1f} pts"
     )
-    assert dict(form.fields["in_1"].choices)[8] == "Player 8 · Club 3 · +0.0 xPts"
+    assert dict(form.fields["in_1"].choices)[8] == "Player 8 · Club 3 · +0.0 pts"
     catalog = {player["id"]: player for player in form.transfer_players}
     assert sum(catalog[18]["points"][:horizon]) == pytest.approx(
         sum(engine.projections[18].values())

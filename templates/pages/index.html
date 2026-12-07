@@ -7,10 +7,10 @@
       <span class="rs-header-note">The league within your league.</span>
       <nav aria-label="Main navigation">
         <a class="rs-briefing-link" href="#scouting-feed">FPL briefing</a>
-        {% if user.is_authenticated %}<a class="rs-nav-action" href="{% url 'rivals:dashboard' %}">My dashboard <span
+        {% if user.is_authenticated %}<a class="rs-nav-action" href="{% url 'rivals:dashboard' %}">My gameweek <span
             aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></a>
         {% else %}<a href="{% url 'accounts:login' %}">Log in</a><a class="rs-nav-action"
-          href="{% url 'accounts:signup' %}">Join the chase <span aria-hidden="true"><c-components.icon
+          href="{% url 'accounts:signup' %}">Get started <span aria-hidden="true"><c-components.icon
               name="arrow-up-right" /></span></a>{% endif %}
       </nav>
     </header>
@@ -44,15 +44,15 @@
             class="rs-chase-you">A</span><span class="rs-chase-rival">J</span></div>
       </div>
       <div class="rs-breakdown-heading">
-        <p>You gained <strong>14 points.</strong> Here’s where the gap moved.</p><span>Inspect the difference ↓</span>
+        <p>You gained <strong>14 points.</strong> Here’s where the gap moved.</p>
       </div>
       <div class="rs-tabs" role="tablist" aria-label="Explore the example rivalry" data-rival-tabs hidden>
         <button type="button" id="captain-tab" role="tab" aria-selected="true" aria-controls="captain-panel"
-          tabindex="0"><span>01 / Captain choice</span><strong>+7 <small>pts</small></strong></button>
+          tabindex="0"><span>Captain choice</span><strong>+7 <small>pts</small></strong></button>
         <button type="button" id="transfers-tab" role="tab" aria-selected="false" aria-controls="transfers-panel"
-          tabindex="-1"><span>02 / Transfer cost</span><strong>+4 <small>pts</small></strong></button>
+          tabindex="-1"><span>Transfer cost</span><strong>+4 <small>pts</small></strong></button>
         <button type="button" id="players-tab" role="tab" aria-selected="false" aria-controls="players-panel"
-          tabindex="-1"><span>03 / Different players</span><strong>+3 <small>pts</small></strong></button>
+          tabindex="-1"><span>Different players</span><strong>+3 <small>pts</small></strong></button>
       </div>
       <div class="rs-insight" id="captain-panel" role="tabpanel" aria-labelledby="captain-tab" tabindex="0">
         <div class="rs-insight-copy"><span class="rs-kicker">The captain choice</span>
@@ -104,8 +104,8 @@
         </div>
       </div>
       <div class="rs-case-foot">
-        <p>Alex 72 · Jamie 58 after hits. Example names and scores; your own league will tell a different story.</p><a
-          href="#your-rivalry">Now follow your own rivalry <span aria-hidden="true"><c-components.icon
+        <p>Example scores after hits · Alex 72, Jamie 58.</p><a
+          href="{% if user.is_authenticated %}{% url 'rivals:dashboard' %}{% else %}{% url 'accounts:signup' %}{% endif %}">{% if user.is_authenticated %}My gameweek{% else %}Connect your team{% endif %} <span aria-hidden="true"><c-components.icon
               name="arrow-up-right" /></span></a>
       </div>
     </section>
@@ -117,7 +117,7 @@
         </div>
         <p>Next gameweek · RivalSpy expected points</p>
       </header>
-      <p class="rs-xi-intro">Eleven players. The highest projected XI and captain total for the next gameweek.</p>
+      <p class="rs-xi-intro">The starting XI with the highest projected score, including its captain.</p>
       {% if best_xi %}
       <div class="rs-xi-summary">
         <span><strong>{{ best_xi.formation }}</strong> formation</span>
@@ -148,28 +148,27 @@
     <section class="rs-start rs-wrap" id="your-rivalry" aria-labelledby="start-title">
       <div class="rs-start-title"><span class="rs-kicker">Your mini-league is personal.</span>
         <h2 id="start-title">So is your <br>next move.</h2><a class="rs-button"
-          href="{% if user.is_authenticated %}{% url 'rivals:dashboard' %}{% else %}{% url 'accounts:signup' %}{% endif %}">{% if user.is_authenticated %}Open my dashboard{% else %}Find my rivals{% endif %}<span
+          href="{% if user.is_authenticated %}{% url 'rivals:dashboard' %}{% else %}{% url 'accounts:signup' %}{% endif %}">{% if user.is_authenticated %}My gameweek{% else %}Find my rivals{% endif %}<span
             aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></a>
         <p>Start with an account and your FPL team ID.</p>
       </div>
       <ol class="rs-route">
         <li><span class="rs-route-number">01</span>
           <div>
-            <h3>Choose who matters.</h3>
-            <p>Connect your FPL team, add a mini-league and track the managers you want to follow. The runaway leader.
-              The mate one place behind.</p>
+            <h3>Track rivals</h3>
+            <p>Connect your team and choose rivals from your mini-league.</p>
           </div>
         </li>
         <li><span class="rs-route-number">02</span>
           <div>
-            <h3>Read the rivalry.</h3>
+            <h3>Compare squads</h3>
             <p>Compare squads, captain choices and transfers. Separate the players you share from the differences that
               move the gap.</p>
           </div>
         </li>
         <li><span class="rs-route-number">03</span>
           <div>
-            <h3>Make the call yours.</h3>
+            <h3>Plan transfers</h3>
             <p>Explore transfer plans, compare them with holding your squad, and save a decision to review after the
               points come in.</p>
           </div>

@@ -1,11 +1,11 @@
-<form method="GET" action="{% url 'rivals:dashboard' %}" class="p-4 border-b border-gray-200 flex flex-wrap gap-2 text-xs font-mono">
+<form method="GET" action="{% url 'rivals:dashboard' %}#rival-activity" class="p-4 border-b border-gray-200 flex flex-wrap gap-2 text-xs font-mono">
   {% for key, value in request.GET.items %}{% if key != 'season' and key != 'gameweek' and key != 'scores_page' and key != 'transfers_page' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
   <label>Season <select name="season" class="border border-gray-300 p-1">
     <option value="all" {% if recent_activity.selected_season == 'all' %}selected{% endif %}>All seasons</option>
     {% for season in recent_activity.seasons %}<option value="{{ season }}" {% if season == recent_activity.selected_season %}selected{% endif %}>{{ season }}</option>{% endfor %}
   </select></label>
   <label>GW <input type="number" min="1" max="38" name="gameweek" value="{{ recent_activity.selected_gameweek|default_if_none:'' }}" class="w-16 border border-gray-300 p-1"></label>
-  <button type="submit" class="border border-gray-300 px-2 py-1">Filter intel</button>
+  <button type="submit" class="border border-gray-300 px-2 py-1">Filter activity</button>
 </form>
           <!-- Section 1: Recent Transfers by Rivals -->
           <div class="p-4 border-b border-gray-200">
@@ -15,7 +15,7 @@
             </div>
 
             {% if not recent_activity.transfers %}
-            <p class="text-xs tabular-nums text-gray-400 py-2">No transfer moves recorded yet for your tracked rivals.</p>
+            <p class="text-xs tabular-nums text-gray-400 py-2">No transfers for these rivals and filters.</p>
             {% else %}
             <div class="divide-y divide-gray-100">
               {% for t in recent_activity.transfers %}

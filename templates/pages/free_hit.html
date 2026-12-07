@@ -2,11 +2,11 @@
 <div class="rv-wrap rv-planner">
   <header class="rv-page-heading">
     <div><p class="rv-eyebrow">Gameweek {{ week }}</p><h1>Edit Free Hit</h1></div>
-    <a class="app-secondary-button" href="{% url 'rivals:decisions' %}{% if query %}?{{ query }}{% endif %}#window-planner">Back to planner</a>
+    <a class="app-secondary-button" href="{% url 'rivals:decisions' %}?ahead=1{% if query %}&amp;{{ query }}{% endif %}#window-planner">Back to planner</a>
   </header>
   <form method="post" class="app-panel window-planner free-hit-editor">
     {% csrf_token %}<input type="hidden" name="choice" value="{{ choice }}">
-    <p>Choose your temporary squad, tick 11 starters and give one the armband. Your permanent squad returns after GW{{ week }}.</p>
+    <p>Choose 11 starters and a captain for your Free Hit squad. Your permanent squad returns after GW{{ week }}.</p>
     {% if form.errors %}<div class="app-notice app-notice-error" role="alert"><strong>Check your Free Hit squad</strong>
       {{ form.non_field_errors }}{{ form.starters.errors }}{{ form.captain.errors }}
     </div>{% else %}
@@ -27,7 +27,7 @@
       {% endfor %}</tbody>
     </table></div>
     <div class="window-path-footer"><button class="app-secondary-button" name="action" value="preview">Recalculate points</button>
-      <button class="app-primary-button" name="action" value="save">Save Free Hit and path</button></div>
+      <button class="app-primary-button" name="action" value="save">Save and use plan</button></div>
   </form>
 </div>
 </c-layouts.base>

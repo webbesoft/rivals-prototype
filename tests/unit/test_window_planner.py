@@ -413,7 +413,7 @@ def test_worker_publication_pin_save_and_stale_inputs(
             "rivals.services.window_results.DecisionEngine.load",
             side_effect=AssertionError("page loaded engine"),
         ):
-            for endpoint in (url, reverse("rivals:decisions")):
+            for endpoint in (url, reverse("rivals:decisions", query={"ahead": 1})):
                 response = client.get(endpoint)
                 assert (
                     b"Weekly transfers and chips" in response.content
@@ -447,7 +447,7 @@ def test_worker_publication_pin_save_and_stale_inputs(
         row = WindowSearch.objects.exclude(pin={}).get()
         deepen_window_search.now(row.pk, base.pk)
         pinned = client.get(url, {"move": "keep", "out": 1, "chip": "save-boost"})
-        assert pinned.context["routes"][0]["label"] == "Your pinned decision"
+        assert pinned.context["routes"][0]["label"] == "Your choices"
         token = pinned.context["routes"][0]["token"]
         assert (
             client.post(
@@ -654,6 +654,43 @@ def test_edit_future_free_hit_preview_save_and_reopen(
         assert card["label"] == "Your saved plan · at save time"
         reopened = client.post(url, {"choice": card["free_hit_token"]}).context["form"]
         assert reopened.initial["captain"] == 8 and 19 in reopened.initial["starters"]
+
+        # Opening a saved week fills its controls without creating a new search.
+        edit = client.get(window, {"plan": record.pk})
+        assert edit.context["editor"] == {
+            "week": "11",
+            "chip": "none",
+            "move": "buy",
+            "out": "3",
+            "in": "17",
+        }
+        assert b"Saved for GW11" in edit.content and b"Player 3" in edit.content
+        saved_rows = edit.context["routes"][0]["editor_rows"]
+        link = (
+            reverse("rivals:decisions")
+            + "?ahead=1&"
+            + saved_rows[1]["edit_query"]
+            + "#window-editor"
+        )
+        from django.utils.html import escape
+
+        assert escape(link).encode() in edit.content
+        with patch(
+            "rivals.views.window_views.request_pin",
+            side_effect=AssertionError("edit started a search"),
+        ):
+            target = client.get(link)
+        assert target.context["editor"]["week"] == "12"
+        assert target.context["editor"]["chip"] == FREE_HIT
+        assert target.context["edit_plan"].pk == record.pk
+        assert target.context["edit_plan"].fingerprint == record.fingerprint
+        assert (
+            "error"
+            in client.get(window, {"plan": record.pk, "revision": "expired"}).context
+        )
+        assert "error" in client.get(window, {"plan": "invalid"}).context
+        past = client.get(window, {"edit_week": "9", "edit_move": "buy"})
+        assert past.context["pin_error"] and past.context["editor"] == {"week": "11"}
 
         # A later publication can lose a temporary signing before replaying the save.
         f["players"]["19"]["buy"] = False
@@ -907,7 +944,16 @@ def test_legacy_saved_plan_and_worker_update_use_same_deadlines(
             response = client.post(
                 reverse("rivals:decisions.window.save"), {"choice": token}, follow=True
             )
-            assert response.redirect_chain == [(reverse("rivals:decisions"), 302)]
+            assert response.redirect_chain == [
+                (
+                    reverse(
+                        "rivals:decisions",
+                        query={"ahead": 1},
+                        fragment="window-planner",
+                    ),
+                    302,
+                )
+            ]
             assert b'class="app-notice app-notice-error"' in response.content
         assert compute_window(manager.pk + 100, lambda: None) == {}
 
@@ -1208,7 +1254,7 @@ def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager, client
     choices = response.context["routes"]
     assert choices[0]["label"] == "Your Free Hit squad"
     assert choices[0]["rows"][0]["ids"] == pinned.result["personal"]["rows"][0]["ids"]
-    assert choices[1]["label"] == "Highest projected points with pins"
+    assert choices[1]["label"] == "Best score with your choices"
     assert choices[0]["token"] != choices[1]["token"]
 
 
@@ -1441,6 +1487,18 @@ def test_saved_window_revises_one_journal_entry_and_can_resume_an_older_path(
         record = DecisionRecord.objects.get()
         select = reverse("rivals:decisions.select", args=[record.pk])
         original = record.fingerprint
+        edited_choice = signing.dumps(
+            [manager.pk, first.pk, digest(first.result["paths"][1])], salt="window-plan"
+        )
+        client.post(
+            reverse("rivals:decisions.window.save"),
+            {"plan": record.pk, "revision": "stale", "choice": edited_choice},
+        )
+        record.refresh_from_db()
+        assert record.fingerprint == original
+        assert (
+            TeamPlanningInput.objects.get(gameweek=14).active_decision_id == record.pk
+        )
         original_week = record.snapshot["chosen"]["lineups"][0]
         original_hold = record.snapshot["report"]["baseline"]["lineups"][0]
         record.outcomes = {"weeks": {"14": {"plan": 66, "hold": 60}}, "complete": False}
@@ -1448,7 +1506,18 @@ def test_saved_window_revises_one_journal_entry_and_can_resume_an_older_path(
         record.save(update_fields=["outcomes", "status"])
         f, next_week = publication(15)
         freeze.return_value = f
-        save(next_week, 1)
+        client.post(
+            reverse("rivals:decisions.window.save"),
+            {
+                "plan": record.pk,
+                "revision": original,
+                "choice": signing.dumps(
+                    [manager.pk, next_week.pk, digest(next_week.result["paths"][1])],
+                    salt="window-plan",
+                ),
+            },
+        )
+        assert DecisionRecord.objects.get(pk=record.pk).fingerprint != original
         save(next_week, 1)
         assert DecisionRecord.objects.count() == 1
         from rivals.services.saved_window import save_path
@@ -1499,7 +1568,7 @@ def test_saved_window_revises_one_journal_entry_and_can_resume_an_older_path(
         ):
             journal = client.get(reverse("rivals:decisions.journal"))
         assert journal.context["journal_stats"]["total"] == 1
-        assert b"Use from GW16" in journal.content and b"Version 1" in journal.content
+        assert b"Use this plan" in journal.content and b"Version 1" in journal.content
         from rivals.services.saved_window import selected_decision
 
         assert selected_decision(manager, "2026/27", 16).pk == record.pk

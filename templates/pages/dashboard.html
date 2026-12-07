@@ -1,4 +1,4 @@
-<c-layouts.base title="Dashboard - RivalSpy">
+<c-layouts.base title="My gameweek - RivalSpy">
   {% load humanize static %}
   {% load math_filters %}
 
@@ -21,20 +21,20 @@
     {% if new_season_detected %}
     <div class="mb-8 border-l-4 border-pitch bg-white border border-gray-200 p-4 shadow-sm flex items-center justify-between gap-4 flex-wrap">
       <div>
-        <p class="text-xs font-black uppercase tracking-wider text-pitch mb-0.5">New FPL Campaign Detected</p>
-        <p class="text-xs text-gray-600">The FPL API reports a new active season. Current-season updates are queued automatically.</p>
+        <p class="text-xs font-black uppercase tracking-wider text-pitch mb-0.5">New FPL season</p>
+        <p class="text-xs text-gray-600">RivalSpy is updating your team for the new season.</p>
       </div>
       <div class="flex items-center gap-2 shrink-0">
         {% if user_team %}
         <form action="{% url 'rivals:teams.sync' user_team.id %}" method="POST">
           {% csrf_token %}
           <button type="submit" class="px-3.5 py-1.5 bg-pitch text-white tabular-nums text-xs font-bold uppercase tracking-wide hover:bg-pitch/90 transition-colors">
-            Sync Season Data
+            Refresh team
           </button>
         </form>
         {% endif %}
         <a href="{% url 'accounts:profile' %}" class="px-3 py-1.5 text-text-main border border-gray-300 tabular-nums text-xs font-bold uppercase tracking-wide hover:border-gray-500 transition-colors">
-          Profile Settings
+          Profile settings
         </a>
       </div>
     </div>
@@ -44,10 +44,10 @@
     <div class="rv-page-heading">
       <div>
         <div class="flex items-center gap-2 mb-1.5">
-          <span class="text-[11px] tabular-nums uppercase tracking-widest text-muted">Your gameweek briefing</span>
+          <span class="text-[11px] tabular-nums uppercase tracking-widest text-muted">My gameweek</span>
           {% if user_team and user_team.current_season %}
           <span class="text-gray-300 tabular-nums text-xs">/</span>
-          <span class="text-[11px] tabular-nums text-pitch font-bold uppercase">{{ user_team.current_season }} Campaign</span>
+          <span class="text-[11px] tabular-nums text-pitch font-bold uppercase">{{ user_team.current_season }}</span>
           {% endif %}
         </div>
         <h1 class="app-page-title text-2xl sm:text-3xl font-black text-text-main uppercase tracking-tight font-sans">
@@ -66,11 +66,11 @@
       <div class="flex items-center gap-2 shrink-0">
         {% if user_team %}
         <a href="{% url 'rivals:teams.show' user_team.id %}" class="px-3.5 py-2 text-xs tabular-nums font-bold uppercase tracking-wide border border-gray-300 text-text-main bg-white hover:border-pitch hover:text-pitch transition-colors">
-          My Squad & Stats
+          My squad
         </a>
         {% endif %}
         <a href="{% url 'rivals:minileagues.create' %}" class="px-3.5 py-2 text-xs tabular-nums font-bold uppercase tracking-wide bg-pitch text-white hover:bg-pitch/90 transition-colors">
-          + Add Mini-League
+          Add mini-league
         </a>
       </div>
     </div>
@@ -84,7 +84,7 @@
     {% include "partials/window_overview.html" with surface="dashboard" %}
     {% endif %}
 
-    <nav class="rv-briefing-nav" aria-label="Gameweek briefing sections"><a href="#watchlist">The rivals ↓</a><a href="#rival-activity">Recent activity ↓</a><a href="#your-leagues">Your leagues ↓</a></nav>
+    <nav class="rv-briefing-nav" aria-label="Gameweek briefing sections"><a href="#watchlist">Tracked rivals ↓</a><a href="#rival-activity">Recent activity ↓</a><a href="#your-leagues">Your leagues ↓</a></nav>
     {% include "partials/dashboard_leagues.html" %}
     {% if user_team and brief %}{% include "partials/weekly_competition.html" %}{% endif %}
 
@@ -100,9 +100,9 @@
         <div class="app-panel bg-white border border-gray-200 shadow-sm">
           <div class="px-5 py-3 border-b border-gray-200 flex items-center justify-between bg-gray-50/50">
             <div class="flex items-center gap-3">
-              <h2 class="app-section-title text-xs font-black uppercase tracking-wider text-text-main tabular-nums">The rivals you’re watching</h2>
+              <h2 class="app-section-title text-xs font-black uppercase tracking-wider text-text-main tabular-nums">Tracked rivals</h2>
               <span class="text-xs tabular-nums text-gray-500">
-                {{ tracked_teams_count }} tracked · Stored season totals
+                {{ tracked_teams_count }} tracked · Season totals
               </span>
             </div>
             {% if tracked_teams_count > 0 %}
@@ -112,18 +112,16 @@
                 <svg class="w-3 h-3 text-pitch" fill="none" viewBox="0 0 24 24" stroke-width="2.5" stroke="currentColor">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
                 </svg>
-                Sync Rivals
+                Refresh rivals
               </button>
             </form>
-            {% else %}
-            <span class="text-[11px] tabular-nums text-gray-400 hidden sm:inline">Follow the moves that matter</span>
             {% endif %}
           </div>
 
           {% if not tracked_teams %}
           <div class="p-8 text-center">
-            <p class="text-xs tabular-nums text-gray-500 mb-2">Who’s the manager to beat?</p>
-            <p class="text-xs text-gray-400">Open any mini-league table and select <strong class="text-gray-600">Track Rival</strong> to monitor opposing managers here.</p>
+            <p class="text-xs tabular-nums text-gray-500 mb-2">No tracked rivals yet.</p>
+            <p class="text-xs text-gray-400">{% if mini_leagues %}<a class="underline" href="{% url 'rivals:minileagues.show' mini_leagues.0.mini_league.id %}">Open {{ mini_leagues.0.mini_league.name }}</a> and choose a rival to track.{% else %}<a class="underline" href="{% url 'rivals:minileagues.create' %}">Add a mini-league</a> to find rivals.{% endif %}</p>
           </div>
           {% else %}
           <ul class="rv-watch-rows" aria-label="Tracked rivals and your points gaps">
@@ -136,7 +134,7 @@
                   {% else %}<strong>0</strong><span>level on points</span>{% endif %}
                 {% else %}<strong>—</strong><span>Not available</span>{% endif %}
               </div>
-              <div class="rv-watch-actions"><a href="{% url 'rivals:teams.compare' team.team.id %}">Compare <c-components.icon name="arrow-up-right" /></a><form method="POST" action="{% url 'rivals:teams.untrack' team.team.id %}">{% csrf_token %}<button type="submit" aria-label="Stop tracking {{ team.team.team_name }}">Remove</button></form></div>
+              <div class="rv-watch-actions"><a href="{% url 'rivals:teams.compare' team.team.id %}">Compare <c-components.icon name="arrow-up-right" /></a><form method="POST" action="{% url 'rivals:teams.untrack' team.team.id %}">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}#watchlist"><button type="submit" aria-label="Stop tracking {{ team.team.team_name }}">Remove</button></form></div>
             </li>{% endfor %}
           </ul>
 
@@ -163,7 +161,7 @@
           <div class="px-5 py-3 border-b border-gray-200 bg-gray-50/50 flex items-center justify-between">
             <div class="flex items-center gap-2">
               <span class="w-2 h-2 bg-pitch rounded-full"></span>
-              <h2 class="app-section-title text-xs font-black uppercase tracking-wider text-text-main tabular-nums">Around your league</h2>
+              <h2 class="app-section-title text-xs font-black uppercase tracking-wider text-text-main tabular-nums">Recent rival activity</h2>
             </div>
             <div class="flex items-center gap-3">
               {% if tracked_teams_count > 0 %}
@@ -177,7 +175,6 @@
                 </button>
               </form>
               {% endif %}
-              <span class="text-[11px] tabular-nums text-gray-500">Rival activity</span>
             </div>
           </div>
 
@@ -229,7 +226,7 @@
 
         <!-- 3. Trajectory -->
         <div class="p-4 sm:p-5">
-          <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Trajectory</p>
+          <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Projected rank change</p>
           <p class="text-2xl font-black tabular-nums {% if user_projection.rank_change > 0 %}text-success{% elif user_projection.rank_change < 0 %}text-danger{% else %}text-gray-500{% endif %}">
             {% if user_projection.rank_change > 0 %}
               ▲ +{{ user_projection.rank_change|intcomma }}
@@ -257,7 +254,7 @@
 
         <!-- 5. Projected Points Total -->
         <div class="p-4 sm:p-5 col-span-2 md:col-span-1">
-          <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Target Points</p>
+          <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Projected points</p>
           <p class="text-2xl font-black tabular-nums text-text-main">
             {{ user_projection.projected_points|intcomma }} <span class="text-xs font-normal text-gray-400">pts</span>
           </p>

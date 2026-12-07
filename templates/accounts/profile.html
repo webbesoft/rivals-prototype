@@ -1,9 +1,7 @@
 <c-layouts.base title="Profile & FPL Settings - RivalSpy">
   <div class="app-profile-page max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
     <div class="app-masthead">
-      <p class="app-kicker">Off the pitch / Your account</p>
       <h1 class="app-page-title">Profile & settings</h1>
-      <p class="app-lede">Your manager details, FPL team and season setup.</p>
     </div>
 
     {% if messages %}
@@ -22,9 +20,9 @@
       <div class="flex items-start gap-4">
         <span class="text-3xl"><c-components.icon name="trophy" /></span>
         <div>
-          <h3 class="text-lg font-black uppercase tracking-tight text-amber-700">New FPL Season Detected!</h3>
+          <h3 class="text-lg font-black uppercase tracking-tight text-amber-700">New FPL season</h3>
           <p class="text-sm font-medium mt-1 text-amber-800">
-            A new Fantasy Premier League season has started. If your FPL Team ID changed for the new season, please update it below to refresh your squad and leagues. Old season data is safely stored in your <a href="{% if user.team %}{% url 'rivals:teams.history' user.team.id %}{% else %}#{% endif %}" class="underline font-bold hover:text-accent">History</a> tab.
+            If your team ID changed, <a href="#id_fpl_id_update" class="underline font-bold">update your team ID</a>. {% if user.team %}<a href="{% url 'rivals:teams.history' user.team.id %}" class="underline font-bold">View previous seasons</a>.{% endif %}
           </p>
         </div>
       </div>
@@ -32,14 +30,14 @@
     {% endif %}
 
     <div class="app-panel p-5 mb-6 flex flex-wrap items-center justify-between gap-3">
-      <div><h2 class="app-section-title">AI settings</h2><p class="text-sm text-gray-600 mt-2">Manage AI briefings and connect your favourite assistant to Rivals.</p></div>
-      <a class="underline text-sm font-bold" href="{% url 'accounts:gemini' %}">Manage AI settings</a>
+      <h2 class="app-section-title">AI settings</h2>
+      <a class="underline text-sm font-bold" href="{% url 'accounts:gemini' %}">AI briefings</a>
+      <a class="underline text-sm font-bold" href="{% url 'accounts:mcp' %}">Assistant connections</a>
     </div>
     <section id="timezone-settings" class="app-panel profile-timezone" aria-labelledby="timezone-title">
       <div class="profile-timezone-heading">
-        <p class="app-kicker">Your matchday, your local time</p>
         <h2 id="timezone-title" class="app-section-title">Timezone</h2>
-        <p id="timezone-help">Deadlines and other times across RivalSpy and your briefing emails follow this setting, including daylight saving changes. We use your browser's timezone to get you started; you can change it here.</p>
+        <p id="timezone-help">RivalSpy uses this timezone for deadlines and briefing emails. Times adjust for daylight saving.</p>
       </div>
       <form method="POST" action="{% url 'accounts:update_timezone' %}" class="profile-timezone-form">
         {% csrf_token %}
@@ -94,11 +92,11 @@
       <div class="md:col-span-2 app-panel bg-surface rounded-2xl p-6 shadow-sm border border-gray-100">
         <h2 class="app-section-title text-lg font-black uppercase tracking-tight text-text-main flex items-center gap-2 border-b border-gray-100 pb-3 mb-6">
           <span class="w-1.5 h-5 bg-highlight skew-x-12 rounded-sm"></span>
-          Update / Refresh FPL Team ID
+          Update FPL team
         </h2>
 
         <p class="text-sm text-muted mb-6">
-          If a new season has started or you are using a new FPL account, enter your FPL Team ID below. We will verify your ID with Fantasy Premier League and sync your new squad and mini-leagues.
+          RivalSpy checks your team ID with FPL, then updates your squad and mini-leagues.
         </p>
 
         <form method="POST" action="{% url 'accounts:update_fpl_id' %}" class="space-y-6">
@@ -117,11 +115,12 @@
               class="block w-full px-4 py-3 rounded-xl bg-surface-alt border border-gray-300 text-text-main focus:ring-2 focus:ring-accent focus:border-accent tabular-nums text-lg transition-all"
               placeholder="e.g. 1234567"
               required
+              aria-describedby="profile-team-help{% if form.fpl_id.errors %} profile-team-error{% endif %}" {% if form.fpl_id.errors %}aria-invalid="true"{% endif %}
             />
             {% if form.fpl_id.errors %}
-            <p class="text-xs text-danger font-bold mt-1 uppercase">{{ form.fpl_id.errors.0 }}</p>
+            <p id="profile-team-error" class="text-xs text-danger font-bold mt-1">{{ form.fpl_id.errors.0 }}</p>
             {% endif %}
-            <p class="text-xs text-muted mt-2">
+            <p id="profile-team-help" class="text-xs text-muted mt-2">
               Find your team ID in the FPL website URL: <code class="bg-gray-100 px-1 py-0.5 rounded text-gray-700">fantasy.premierleague.com/entry/<b>ID</b>/event/1</code>
             </p>
           </div>
@@ -131,7 +130,7 @@
               type="submit"
               class="w-full sm:w-auto px-6 py-3.5 bg-accent text-pitch font-black uppercase tracking-wide text-sm rounded-xl hover:bg-pitch hover:text-white transition-all duration-200 shadow-md shadow-accent/20"
             >
-              Verify & Sync FPL Team
+              Update team
             </button>
           </div>
         </form>

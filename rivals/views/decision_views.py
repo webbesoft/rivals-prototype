@@ -1,4 +1,5 @@
 import logging
+from contextlib import nullcontext
 from functools import wraps
 from time import perf_counter
 
@@ -8,8 +9,9 @@ from django.core import signing
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Count, Q
-from django.http import HttpResponseBadRequest
+from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
@@ -74,6 +76,7 @@ def report_context(report, user):
 
 def outlook_context(engine, report, manual=None):
     option = manual
+    saved = None
     if not option:
         week = report["gameweek"]
         season = engine.context["season"]
@@ -100,9 +103,21 @@ def outlook_context(engine, report, manual=None):
                     free_hit_token = saved_free_hit_token(base, saved, route, current)
                 if not current:
                     warning = ""
+            first = next((row for row in rows if row["gameweek"] == week), None)
+            baseline = base.result["baseline"]["rows"][0] if current and base else None
             weeks = saved_pitch_weeks(engine, rows, frame)
             return {
+                "active_plan": saved,
                 "window_outlook": True,
+                "active_week": first,
+                "active_gain": (
+                    first["points"] - baseline["points"]
+                    if first
+                    and baseline
+                    and first.get("points") is not None
+                    and not warning
+                    else None
+                ),
                 "free_hit_token": free_hit_token,
                 "outlook_at_save_time": not current or bool(warning),
                 "route_weeks": weeks,
@@ -122,6 +137,7 @@ def outlook_context(engine, report, manual=None):
         if not option:
             return {
                 "route_warning": "Your saved route no longer fits the current squad or budget. Revise it in the planner.",
+                "active_plan": saved,
                 "window_outlook": True,
                 "outlook_at_save_time": True,
                 "route_weeks": saved_pitch_weeks(engine, saved_squad_rows(saved)),
@@ -140,6 +156,7 @@ def outlook_context(engine, report, manual=None):
     else:
         lineup = replace_lineup(lineup, [(m["in"], m["out"]) for m in option["moves"]])
     return {
+        "active_plan": saved,
         "route_lineup_form": LineupInputForm(
             engine=engine,
             auto_id="route_lineup_%s",
@@ -313,7 +330,12 @@ def planner(request, template_name="pages/decisions.html"):
     if template_name == "pages/decisions.html":
         from .window_views import window_context
 
-        page_context = {**window_context(request), "show_window": True}
+        if any(key in request.GET for key in ("ahead", "move", "chip", "week", "plan")):
+            return render(
+                request,
+                template_name,
+                {**window_context(request), "show_window": True, "ahead": True},
+            )
         if request.GET.get("lineup") != "1":
             return render(request, template_name, page_context)
     try:
@@ -336,6 +358,15 @@ def rival_search(request):
     from rivals.services.gameweek_context_service import GameweekContextService
     from rivals.services.planner_rival_choices import rival_choices
 
+    if request.GET.get("target_league") == "":
+        return render(
+            request,
+            "partials/planner_rival_options.html",
+            {
+                "choices": rival_choices(Team.objects.none()),
+                "selected": "",
+            },
+        )
     try:
         league_id = int(request.GET.get("target_league", ""))
     except (ValueError, TypeError):
@@ -367,6 +398,63 @@ def rival_search(request):
     )
 
 
+def edited_option(engine, edit_plan, report, moves):
+    due = edit_plan.snapshot["chosen"].get("deferred_week")
+    if not moves or not due:
+        return report["manual"] or report["baseline"]
+    option = engine.candidate(moves, engine.evaluate(engine.ids), transfer_week=due)
+    if not option:
+        raise ValueError(
+            f"The transfers do not fit GW{due}. Review the players and forecast window."
+        )
+    return option
+
+
+def save_edited_transfer(engine, edit_plan, report, option):
+    if engine.context["next_deadline"] <= timezone.now():
+        raise DecisionUnavailable(
+            "The deadline has passed. Open the planner for the next gameweek."
+        )
+    updated_snapshot = {"report": report, "chosen": option}
+    # Preserve a past deadline's frozen lineup when editing a deferred move.
+    if edit_plan.gameweek < report["gameweek"]:
+        record, _ = DecisionRecord.objects.get_or_create(
+            user=engine.user,
+            fingerprint=digest([report["fingerprint"], option["key"]]),
+            defaults={
+                "team": engine.team,
+                "season": report["season"],
+                "gameweek": report["gameweek"],
+                "snapshot": updated_snapshot,
+            },
+        )
+    else:
+        prior = dict(edit_plan.snapshot)
+        versions = list(prior.pop("revisions", []))
+        versions.append(
+            {"fingerprint": edit_plan.fingerprint, "status": edit_plan.status, **prior}
+        )
+        updated_snapshot.update(revisions=versions, saved_at=timezone.now().isoformat())
+        updated = DecisionRecord.objects.filter(
+            pk=edit_plan.pk, fingerprint=edit_plan.fingerprint
+        ).update(
+            snapshot=updated_snapshot,
+            status="planned",
+            fingerprint=digest(
+                [
+                    edit_plan.pk,
+                    edit_plan.fingerprint,
+                    report["fingerprint"],
+                    option["key"],
+                ]
+            ),
+        )
+        if not updated:
+            raise DecisionUnavailable("This plan changed. Reopen it from Saved plans.")
+        record = edit_plan
+    activate_record(record, report["gameweek"])
+
+
 @planner_timing
 @login_required
 @never_cache
@@ -377,9 +465,58 @@ def workspace(request):
         return HttpResponseBadRequest("Use the transfer planner to review your squad.")
     try:
         engine = DecisionEngine(request.user).load()
+        params = request.POST if request.method == "POST" else request.GET
+        edit_plan = None
+        if "plan" in params:
+            if (
+                not params["plan"].isascii()
+                or not params["plan"].isdecimal()
+                or len(params["plan"]) > 19
+            ):
+                raise Http404
+            edit_plan = get_object_or_404(
+                DecisionRecord, pk=params["plan"], user=request.user, team=engine.team
+            )
+            if (
+                edit_plan.season != engine.context["season"]
+                or edit_plan.snapshot.get("window")
+                or not covers_deadline(edit_plan, engine.context["decision_gameweek"])
+            ):
+                raise DecisionUnavailable(
+                    "This plan no longer covers the next deadline. Open Saved plans to choose another."
+                )
+            current_inputs = engine.inputs()
+            engine.prepare(current_inputs)
+            edit_state = digest(
+                [
+                    edit_plan.fingerprint,
+                    current_inputs,
+                    engine.source_hash,
+                    engine.forecast.cache_identity,
+                    engine.chip_usage(),
+                ]
+            )
+
+            def edit_response(form, preview=None):
+                context = {
+                    "form": form,
+                    "editor_form": form,
+                    "edit_plan": edit_plan,
+                    "edit_state": edit_state,
+                    "edit_preview": preview,
+                }
+                template = (
+                    "partials/decision_form.html"
+                    if request.headers.get("HX-Request") == "true"
+                    else "pages/decisions.html"
+                )
+                return render(request, template, context)
+
         results_only = request.method == "GET" and request.GET.get("results") == "1"
         if request.method == "GET" and request.GET.get("editor") == "1":
-            form = DecisionInputForm(engine=engine)
+            form = DecisionInputForm(engine=engine, edit_plan=edit_plan)
+            if edit_plan:
+                return edit_response(form)
             if request.headers.get("HX-Request") != "true":
                 return render(request, "pages/decisions.html", {"editor_form": form})
             return render(
@@ -395,6 +532,17 @@ def workspace(request):
             )
         )
         report = None
+        if (
+            edit_plan
+            and request.method == "POST"
+            and (
+                params.get("revision") != edit_plan.fingerprint
+                or params.get("edit_state") != edit_state
+            )
+        ):
+            raise DecisionUnavailable(
+                "The plan or forecast changed. Reopen the plan from Saved plans to review it."
+            )
         if request.method == "POST" and form is not None and form.is_valid():
             data = form.cleaned_data
             original = engine.inputs()
@@ -417,39 +565,67 @@ def workspace(request):
             }
             try:
                 report = engine.report(inputs)
+                if edit_plan:
+                    option = edited_option(engine, edit_plan, report, data["manual"])
+                    if params.get("edit_action") != "save":
+                        return edit_response(form, option)
             except ValueError as error:
                 form.add_error(None, str(error))
             else:
-                record = planning_record(engine, inputs)
-                current_ids = record.squad_ids or engine.public_ids
-                if set(current_ids) != set(original["ids"]):
-                    return planning_conflict_response(request, engine)
-                engine.saved = record
-                values = {
-                    **financial_defaults(engine, data),
-                    "squad_ids": data["ids"],
-                    "squad_confirmed": data["squad_confirmed"],
-                    "horizon": data["horizon"],
-                    "strategy": data["strategy"],
-                    "target_league": data["target_league"],
-                    "target_rival": data["target_rival"],
-                    "manual_moves": data["manual"],
-                }
-                if set(data["ids"]) != set(original["ids"]):
-                    latest_lineup = record.planned_lineup
-                    try:
-                        validate_lineup(latest_lineup, current_ids, engine.players)
-                    except (ValueError, KeyError):
-                        latest_lineup = {}
-                    values["planned_lineup"] = remap_squad_lineup(
-                        latest_lineup, current_ids, data["ids"], engine.players
-                    )
-                if not update_planning_record(record, values):
-                    return planning_conflict_response(request, engine)
-                engine.__dict__.pop("default_values", None)
-                report = engine.report()
+                with transaction.atomic() if edit_plan else nullcontext():
+                    record = planning_record(engine, inputs)
+                    if (
+                        edit_plan
+                        and engine.saved
+                        and engine.saved.updated_at != record.updated_at
+                    ):
+                        raise DecisionUnavailable(
+                            "Your squad or plan changed. Reopen the plan from Saved plans."
+                        )
+                    current_ids = record.squad_ids or engine.public_ids
+                    if set(current_ids) != set(original["ids"]):
+                        return planning_conflict_response(request, engine)
+                    engine.saved = record
+                    values = {
+                        **financial_defaults(engine, data),
+                        "squad_ids": data["ids"],
+                        "squad_confirmed": data["squad_confirmed"],
+                        "horizon": data["horizon"],
+                        "strategy": data["strategy"],
+                        "target_league": data["target_league"],
+                        "target_rival": data["target_rival"],
+                        "manual_moves": data["manual"],
+                    }
+                    if set(data["ids"]) != set(original["ids"]):
+                        latest_lineup = record.planned_lineup
+                        try:
+                            validate_lineup(latest_lineup, current_ids, engine.players)
+                        except (ValueError, KeyError):
+                            latest_lineup = {}
+                        values["planned_lineup"] = remap_squad_lineup(
+                            latest_lineup, current_ids, data["ids"], engine.players
+                        )
+                    if not update_planning_record(record, values):
+                        return planning_conflict_response(request, engine)
+                    engine.__dict__.pop("default_values", None)
+                    report = engine.report()
+                    if edit_plan:
+                        save_edited_transfer(
+                            engine,
+                            edit_plan,
+                            report,
+                            edited_option(engine, edit_plan, report, data["manual"]),
+                        )
+                        messages.success(request, "Plan saved and active.")
+                        if request.headers.get("HX-Request") == "true":
+                            return HttpResponse(
+                                headers={"HX-Redirect": reverse("rivals:decisions")}
+                            )
+                        return redirect("rivals:decisions")
         elif request.method == "GET":
             report = engine.report()
+        if edit_plan and request.method == "POST":
+            return edit_response(form)
         context = {
             "form": form,
             "ai_enabled": configured(),
@@ -467,21 +643,36 @@ def workspace(request):
                     o for o in report["options"] if o["key"] == report["manual"]["key"]
                 )
             context.update(outlook_context(engine, report, manual))
-        response = render(request, "partials/decision_workspace.html", context)
+            shown = context.get("outlook_route") or report["best"]
+            context["plan_captain"] = engine.name(shown["lineups"][0]["captain"])
+        full_page = (
+            request.GET.get("page") == "1"
+            and request.headers.get("HX-Request") != "true"
+        )
+        response = render(
+            request,
+            "pages/decisions.html" if full_page else "partials/decision_workspace.html",
+            {**context, "full_workspace": full_page},
+        )
         if request.method == "POST" and report:
             response["HX-Trigger"] = "planning-updated"
         return response
+    except Http404:
+        raise
     except DecisionUnavailable as error:
-        return render(
-            request, "partials/decision_workspace.html", {"decision_error": str(error)}
-        )
+        message = str(error)
     except Exception:
         logger.exception("Decision workspace unavailable for user %s", request.user.pk)
-        return render(
-            request,
-            "partials/decision_workspace.html",
-            {"decision_error": "We couldn't prepare your plan. Please try again."},
-        )
+        message = "We couldn't prepare your plan. Please try again."
+    editing_failed = "plan" in request.GET or "plan" in request.POST
+    full_page = request.headers.get("HX-Request") != "true" and (
+        editing_failed or request.GET.get("page") == "1"
+    )
+    return render(
+        request,
+        "pages/decisions.html" if full_page else "partials/decision_workspace.html",
+        {"decision_error": message, "editing_failed": editing_failed},
+    )
 
 
 @planner_timing
@@ -577,7 +768,7 @@ def save_decision(request):
             activate_record(record)
         messages.success(
             request,
-            "Plan saved to your decision journal. Your outlook now uses this route.",
+            "Plan saved and active.",
         )
         return redirect("rivals:decisions")
     except (signing.BadSignature, ValueError, KeyError) as error:
@@ -681,7 +872,11 @@ def journal(request):
     week = upcoming.get("decision_gameweek")
     records = DecisionRecord.objects.filter(user=request.user)
     rows = Paginator(records, 10).get_page(request.GET.get("page"))
+    active = (
+        selected_decision(request.user, upcoming.get("season"), week) if week else None
+    )
     for record in rows:
+        record.is_active = bool(active and active.pk == record.pk)
         record.review_weeks = journal_review_weeks(record)
         record.reviewed_count = sum(w["reviewed"] for w in record.review_weeks)
         record.revised_at = (
@@ -703,6 +898,7 @@ def journal(request):
             and record.team_id == request.user.team_id
             and record.season == upcoming.get("season")
         ):
+            record.can_edit_window = covers_deadline(record, week)
             versions = [
                 *record.snapshot.get("revisions", []),
                 {

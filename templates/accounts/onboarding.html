@@ -1,12 +1,10 @@
 <c-layouts.base title="Connect your FPL team - RivalSpy">
   <div class="app-auth">
     <div class="app-auth-intro">
-      <p class="app-kicker">One more step</p>
-      <h1 class="app-page-title">Bring your team.<br><em>Find your rivals.</em></h1>
-      <p class="app-lede">Connect your Fantasy Premier League team before opening your dashboard.</p>
+      <h1 class="app-page-title">Connect your FPL team</h1>
+      <p class="app-lede">RivalSpy uses your team ID to find your squad and mini-leagues.</p>
     </div>
-    <section class="app-panel app-auth-card" aria-labelledby="onboarding-title">
-      <h2 id="onboarding-title" class="app-section-title">Connect your FPL team</h2>
+    <section class="app-panel app-auth-card" aria-label="Team details">
       {% include 'partials/account_messages.html' %}
       <form method="post" action="{% url 'accounts:onboarding' %}" class="app-form">
         {% csrf_token %}
@@ -16,13 +14,12 @@
           <p id="team-id-help" class="app-field-help">Open your team’s Points page on the FPL website. Your ID is the number after /entry/ in the address.</p>
           {% if form.fpl_id.errors %}<div id="fpl-id-errors" class="app-field-error">{{ form.fpl_id.errors }}</div>{% endif %}
         </div>
-        <button type="submit" class="app-primary-button">Connect team and continue <span aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></button>
+        <button type="submit" class="app-primary-button">Connect team <span aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></button>
       </form>
-      <p class="app-auth-switch">Your leagues and stats will refresh after connecting.</p>
       {% if user.onboarding_expires_at %}
       <p class="app-field-help">Complete this step by {{ user.onboarding_expires_at|date:"j F Y, H:i T" }} to keep your account. Incomplete accounts are automatically deleted after seven days. You can sign up again later.</p>
       {% endif %}
-      <form method="post" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form>
+      <form method="post" class="mt-4" action="{% url 'accounts:logout' %}">{% csrf_token %}<button type="submit">Sign out</button></form>
       <p class="app-auth-switch"><a href="{% url 'accounts:delete_account' %}">Delete my account</a></p>
     </section>
   </div>

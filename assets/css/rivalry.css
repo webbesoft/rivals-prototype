@@ -831,6 +831,7 @@
 .planner-captain-icon { display: inline-grid; flex: 0 0 28px; place-items: center; height: 28px; border: 1px solid var(--ink); border-radius: 50%; font-size: 14px; }
 .planner-next-note { margin-top: 16px; font-size: 16px; }
 .planner-next-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 20px; }
+.planner-next-footer form, .planner-next-footer a { flex-shrink: 0; }
 .planner-next-footer > span { font-size: 14px; color: var(--soft-ink); }
 .planner-disclosure > summary { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 24px; cursor: pointer; list-style: none; font-size: 16px; font-weight: 600; }
 .planner-disclosure > summary::-webkit-details-marker { display: none; }
@@ -844,6 +845,7 @@
 .planner-recommendation-details { margin-top: 20px; border-top: 1px solid var(--rule); }
 .planner-recommendation-details > summary { padding: 18px 0 0; }
 .planner-recommendation-details > .planner-disclosure-body { padding: 20px 0 0; }
+.planner-recommendation-details .planner-disclosure-body > * + .rv-decision-brief { margin-top: 16px; }
 @media (max-width: 640px) {
   .planner-score { padding: 18px 14px; }
   .planner-score > p { display: grid; }
@@ -1360,14 +1362,14 @@
 
 /* Transfers and chip timing share a six-week scoring baseline. */
 .window-planner { padding: clamp(14px, 2.2vw, 28px); margin-bottom: 24px; }
+.window-planner#window-planner { padding-inline: 0; }
 .window-planner > h2 { font-size: clamp(1.3rem, 3vw, 1.65rem); line-height: 1.2; }
 .window-meta { margin: 8px 0 16px; }
 .window-meta span { margin-inline: 3px; }
 .window-status { margin-block: 12px; font-size: .95rem; }
 .window-path {
-  margin-block: 12px;
+  margin-block: 16px;
   background: var(--surface);
-  border: 1px solid var(--rule);
 }
 .window-path-head {
   display: flex;
@@ -1420,6 +1422,8 @@
 .window-table th[scope="row"] { font-weight: 600; }
 .window-week-table { min-width: 660px; }
 .window-week-table th:first-child { width: 1%; }
+.window-edit-week { display: block; padding-block: 5px; font-size: .76rem; white-space: nowrap; text-decoration: underline; }
+.window-fields [hidden] { display: none; }
 .window-table small, .window-move { display: block; }
 .window-table small, .window-scoring { font-size: .76rem; color: var(--soft-ink); }
 .window-scoring > summary { cursor: pointer; white-space: nowrap; }
@@ -1440,6 +1444,7 @@
 .window-fields select { display: block; width: 100%; min-width: 0; margin-top: 4px; padding: 8px; background: var(--surface); border: 1px solid var(--rule); font: inherit; font-weight: 400; }
 @media (max-width: 600px) {
   .plan-overview { padding: 12px 14px; gap: 2px 16px; }
+  .window-fields select { font-size: 1rem; }
   .window-path-head { align-items: flex-start; padding: 12px; }
   .window-path-lead .window-path-head { padding-inline-start: 9px; }
   .window-scores { width: 100%; gap: 22px; }
@@ -1449,3 +1454,28 @@
 .route-gain-grid { margin-top: 12px; border: 1px solid var(--rule); }
 .route-gain-grid caption { padding: 10px 18px; text-align: left; font-weight: 600; }
 .route-gain-grid th[scope="row"] { white-space: nowrap; }
+
+.planner-transfer-form { padding: clamp(16px, 3vw, 28px); }
+.transfer-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 12px 0; }
+.transfer-pair label { display: grid; gap: 4px; }
+.matchday-app .app-content .planner-transfer-form label { font-weight: 500; }
+.planner-transfer-form :is(select, input) { font-weight: 400; }
+.transfer-pair select { width: 100%; min-width: 0; }
+.planner-transfer-form summary { cursor: pointer; font-weight: 600; }
+.transfer-second { margin: 14px 0; }
+.transfer-second .when-open, .transfer-second[open] .when-closed { display: none; }
+.transfer-second[open] .when-open { display: inline; }
+.transfer-settings { margin: 18px 0; padding-block: 12px; border-block: 1px solid var(--rule); }
+.transfer-settings > summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; }
+.transfer-settings > summary > span { color: var(--soft-ink); font-size: .9rem; font-weight: 400; }
+.transfer-settings > summary .transfer-change { margin-left: auto; color: var(--ink); text-decoration: underline; }
+.transfer-settings[open] > summary { margin-bottom: 16px; }
+.transfer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.transfer-actions a { text-decoration: underline; }
+@media (max-width: 540px) {
+  .planner-transfer-form :is(select, input) { font-size: 1rem; }
+  .transfer-pair { grid-template-columns: minmax(0, 1fr); }
+  .transfer-settings > summary > span:first-of-type { order: 1; flex-basis: 100%; }
+}
+
+.transfer-settings:has([name="target_league"] option:checked[value=""]) [data-rival-field] { display: none; }

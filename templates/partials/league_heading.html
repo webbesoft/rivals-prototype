@@ -2,7 +2,6 @@
 <header class="league-heading">
   <div>
     <a class="league-back" href="{% url 'rivals:dashboard' %}">← My gameweek</a>
-    <p class="rv-eyebrow">The mini-league race</p>
     <h1>{{ mini_league.name }}</h1>
     <p class="league-meta">{% if mini_league.rank_count %}{{ mini_league.rank_count|intcomma }} managers <span aria-hidden="true">·</span> {% endif %}FPL league {{ mini_league.fpl_league_id }}</p>
   </div>

@@ -1,14 +1,24 @@
 {% if decision_error %}
-<div class="app-panel border border-gray-200 p-5"><p role="status">{{ decision_error }}</p><a class="app-secondary-button mt-3" href="{% url 'rivals:decisions' %}">Try again</a></div>
+<div class="app-panel border border-gray-200 p-5"><p role="alert" tabindex="-1" data-transfer-result>{{ decision_error }}</p>{% if editing_failed %}<a class="app-secondary-button mt-3" href="{% url 'rivals:decisions.journal' %}">Open saved plans</a>{% else %}<a class="app-secondary-button mt-3" href="{% url 'rivals:decisions' %}">Try again</a>{% endif %}</div>
 {% else %}
 {% if report %}
+<p class="mb-4 text-sm text-gray-600">GW{{ report.gameweek }} · Deadline {{ decision_deadline|date:"D j M H:i T" }}</p>
+{% if window_outlook and active_plan %}
+<section class="app-panel planner-next mb-6">
+  <div class="planner-next-heading"><div><p class="rv-eyebrow">Active plan · GW{{ report.gameweek }}{% if outlook_at_save_time %} · At save time{% endif %}</p>
+    <h2>{% if active_week %}{% include "partials/window_action.html" with first=active_week only %}{% else %}Saved transfer plan{% endif %}</h2></div></div>
+  {% if route_warning %}<p class="app-notice" role="status">{{ route_warning }}</p>{% endif %}
+  <div class="planner-next-footer"><span>{% if active_gain != None %}{{ active_gain|stringformat:"+.1f" }} estimated points versus holding, after hits{% endif %}</span>
+    <a class="app-primary-button" href="{% if active_plan.snapshot.window %}{% url 'rivals:decisions' %}?ahead=1&amp;plan={{ active_plan.pk }}#window-editor{% else %}{% url 'rivals:decisions.workspace' %}?editor=1&amp;plan={{ active_plan.pk }}{% endif %}">Edit plan</a>
+  </div>
+</section>
+{% elif outlook_route %}{% include "partials/planner_recommendation.html" with option=outlook_route %}
+{% else %}{% include "partials/planner_recommendation.html" with option=report.best %}{% endif %}
 {% if not results_only %}
-<div class="mb-4"><p class="text-sm text-gray-600">GW{{ report.gameweek }} · Deadline {{ decision_deadline|date:"D j M H:i T" }}</p></div>
-{% if outlook_route and not saved_outlook %}{% include "partials/outlook_pitch.html" with preview_editor=True %}{% else %}{% include "partials/outlook_pitch.html" %}{% endif %}
-{% elif outlook_route %}
-{% include "partials/route_verdict.html" %}
+{% include "partials/decision_form.html" %}
+{% include "partials/outlook_pitch.html" with route_warning=None %}
+{% elif outlook_route %}{% include "partials/route_verdict.html" %}
 {% endif %}
-{% include "partials/planner_recommendation.html" %}
 {% if report.risks or report.price_warnings %}
 <details class="app-panel planner-disclosure mb-6"><summary><span>Player alerts</span><span>{% for risk in report.risks %}{{ risk.name }}{% if not forloop.last %} · {% endif %}{% endfor %}{% if not report.risks %}Price changes to watch{% endif %}</span></summary><div class="planner-disclosure-body">
   {% if report.risks %}<h2 class="font-bold mb-3">Availability watch</h2><ul class="space-y-2">{% for risk in report.risks %}<li><strong>{{ risk.name }}</strong>: {{ risk.news }}</li>{% endfor %}</ul>{% endif %}
@@ -19,9 +29,7 @@
 {% if ai_enabled %}<details class="app-panel planner-disclosure mb-6" data-remote-panel hx-get="{% url 'rivals:decisions.ai' %}?fingerprint={{ report.fingerprint|urlencode }}" hx-trigger="load" hx-target="#gemini-briefing" hx-swap="outerHTML" hx-request='{"timeout":10000}'><summary><span>AI briefing</span><span>Your deadline priorities</span></summary><div id="gemini-briefing" class="planner-disclosure-body ai-briefing-slot">{% include "partials/loading_skeleton.html" with kind="ai" label="Loading AI priorities" %}</div></details>{% endif %}
 {% endif %}
 {% if report.draft_invalid %}<p role="status">Your draft exceeds the current budget or breaks a squad rule. Choose new players or update your budget.</p>{% endif %}
-{% if not results_only %}
-  {% if not outlook_route or saved_outlook %}{% include "partials/decision_form.html" %}{% endif %}
-{% endif %}
+{% if not report and form %}{% include "partials/decision_form.html" %}{% endif %}
 {% if report %}
   <details class="rv-plan-comparison app-panel planner-disclosure mb-6">
     <summary><span>Transfer versus hold</span><span>{{ report.options|length }} routes to compare</span></summary>

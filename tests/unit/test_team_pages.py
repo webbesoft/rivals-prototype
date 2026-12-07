@@ -34,25 +34,25 @@ def team_pages(client, db):
             "Lineup & squad history",
             [
                 "Mini-League Standings",
-                "Recent Gameweek Ledger",
-                "Transfer Ledger",
-                "Career Archive",
+                "Recent gameweek results",
+                "Recent transfers",
+                "Previous seasons",
             ],
         ),
         (
             "performance",
-            "Recent Gameweek Ledger",
-            ["squad-history-panel", "Transfer Ledger", "Career Archive"],
+            "Recent gameweek results",
+            ["squad-history-panel", "Recent transfers", "Previous seasons"],
         ),
         (
             "transfers",
-            "Transfer Ledger",
-            ["squad-history-panel", "Recent Gameweek Ledger", "Career Archive"],
+            "Recent transfers",
+            ["squad-history-panel", "Recent gameweek results", "Previous seasons"],
         ),
         (
             "history",
-            "Career Archive",
-            ["squad-history-panel", "Recent Gameweek Ledger", "Transfer Ledger"],
+            "Previous seasons",
+            ["squad-history-panel", "Recent gameweek results", "Recent transfers"],
         ),
     ],
 )
@@ -103,7 +103,7 @@ def test_rival_sync_requires_tracking_and_denial_stays_in_the_site(client, team_
     show_url = reverse("rivals:teams.show", args=[rival.pk])
     html = client.get(show_url).content.decode()
     assert sync_url not in html
-    assert "+ Track Rival" in html
+    assert "Track rival" in html
 
     with patch("rivals.views.team_views.enqueue_team") as enqueue:
         response = client.post(sync_url, follow=True)

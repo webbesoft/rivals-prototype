@@ -10,15 +10,15 @@
       </span>
     </div>
     <a href="{% url 'rivals:minileagues.create' %}" class="text-xs tabular-nums font-bold uppercase tracking-wide text-pitch hover:underline">
-      + New League
+      Add mini-league
     </a>
   </div>
 
   {% if not mini_leagues %}
   <div class="p-8 text-center">
-    <p class="text-xs tabular-nums text-gray-500 mb-3">The race starts with your mini-league.</p>
+    <p class="text-xs tabular-nums text-gray-500 mb-3">No mini-leagues yet.</p>
     <a href="{% url 'rivals:minileagues.create' %}" class="inline-flex px-4 py-2 bg-pitch text-white tabular-nums text-xs font-bold uppercase tracking-wider hover:bg-pitch/90 transition-colors">
-      Add Your First League →
+      Add a mini-league
     </a>
   </div>
   {% else %}

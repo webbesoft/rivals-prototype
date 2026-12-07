@@ -4,7 +4,7 @@
       <!-- Meta row -->
       <div class="px-5 py-2.5 border-b border-gray-200 bg-gray-50/75 flex flex-wrap items-center justify-between text-xs tabular-nums gap-2">
         <div class="flex items-center gap-2">
-          <span class="font-bold uppercase tracking-wider text-pitch">The team sheet</span>
+          <span class="font-bold uppercase tracking-wider text-pitch">FPL team</span>
           <span class="text-gray-300">/</span>
           <span class="text-gray-500 tabular-nums">ID: {{ team.fpl_team_id }}</span>
           {% if team.current_season %}
@@ -13,7 +13,7 @@
           {% endif %}
         </div>
         <div class="text-gray-500">
-          Last Synced: <span class="text-text-main font-semibold">{% if team.last_synced_at %}{{ team.last_synced_at|timesince }} ago{% else %}Pending{% endif %}</span>
+          Last updated <span class="text-text-main font-semibold">{% if team.last_synced_at %}{{ team.last_synced_at|timesince }} ago{% else %}Pending{% endif %}</span>
         </div>
       </div>
 
@@ -35,14 +35,14 @@
         <!-- Action Controls -->
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           {% if user.team_id == team.id %}
-          <a href="{% url 'rivals:teams.show' team.id %}#squad-briefing" class="px-4 py-2 bg-pitch text-white text-xs font-bold uppercase">Squad briefing</a>
-          {% elif user.team and team_section == 'squad' %}
+          <a href="{% url 'rivals:teams.show' team.id %}#squad-briefing" class="px-4 py-2 bg-pitch text-white text-xs font-bold uppercase">Projected lineup</a>
+          {% elif user.team %}
           <a
             href="{% url 'rivals:teams.compare' team.id %}"
             data-loading-label="Comparing teams…"
             class="px-3 py-2 text-text-main border border-gray-300 tabular-nums text-xs font-bold uppercase tracking-wide hover:border-gray-500 transition-colors"
           >
-            Full Comparison →
+            Compare squads
           </a>
           {% endif %}
 
@@ -54,7 +54,7 @@
                 type="submit"
                 class="px-3.5 py-2 bg-danger/10 text-danger border border-danger/30 tabular-nums text-xs font-bold uppercase tracking-wide hover:bg-danger hover:text-white transition-colors cursor-pointer"
               >
-                Untrack Rival
+                Stop tracking
               </button>
             </form>
             {% else %}
@@ -68,7 +68,7 @@
                 type="submit"
                 class="px-3.5 py-2 bg-pitch text-white tabular-nums text-xs font-bold uppercase tracking-wide hover:bg-pitch/90 transition-colors cursor-pointer"
               >
-                + Track Rival
+                Track rival
               </button>
             </form>
             {% endif %}
@@ -82,7 +82,7 @@
               class="px-3 py-2 text-gray-600 border border-gray-200 tabular-nums text-xs font-bold uppercase tracking-wide hover:border-gray-400 hover:text-text-main transition-colors cursor-pointer"
               title="Refresh FPL API data"
             >
-              Sync Data
+              Refresh team
             </button>
           </form>
           {% endif %}

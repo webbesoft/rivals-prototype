@@ -209,7 +209,7 @@ class DecisionInputForm(PlanningInputForm):
         choices=[("protect", "Protect my lead"), ("chase", "Chase a gap")],
     )
 
-    def __init__(self, *args, engine, **kwargs):
+    def __init__(self, *args, engine, edit_plan=None, **kwargs):
         from decimal import Decimal
 
         from rivals.models import MiniLeague, Team
@@ -218,6 +218,18 @@ class DecisionInputForm(PlanningInputForm):
         super().__init__(*args, **kwargs)
         self.engine = engine
         data = engine.inputs()
+        if edit_plan:
+            saved = edit_plan.snapshot.get("report", {}).get("inputs", {})
+            data.update(
+                {
+                    k: saved[k]
+                    for k in ("horizon", "strategy", "league_id", "rival_id")
+                    if k in saved
+                }
+            )
+            data["manual"] = [
+                (m["out"], m["in"]) for m in edit_plan.snapshot["chosen"]["moves"]
+            ]
         self.initial.update(
             {
                 "season": engine.context["season"],
@@ -266,7 +278,7 @@ class DecisionInputForm(PlanningInputForm):
         )
         self.fields["target_league"].widget.attrs[
             "onchange"
-        ] = "this.form.elements.target_rival.value = ''; this.form.requestSubmit();"
+        ] = "this.form.elements.target_rival.length = 1; this.form.elements.rival_search.value = '';"
         self.fields["target_rival"] = forms.ModelChoiceField(
             label="Key rival",
             queryset=rivals,
@@ -374,7 +386,7 @@ class DecisionInputForm(PlanningInputForm):
             self.fields[f"out_{index}"] = forms.TypedChoiceField(
                 label=f"Move {index}: sell",
                 required=False,
-                choices=[("", "No move")]
+                choices=[("", "No transfer")]
                 + [
                     (
                         pid,
@@ -389,7 +401,16 @@ class DecisionInputForm(PlanningInputForm):
             outgoing = players_by_id.get(int(selected)) if selected.isdigit() else None
             position = outgoing["position"] if outgoing else None
             outgoing_points = sum(outgoing["points"][:horizon]) if outgoing else 0
-            choices = [("", "No move")]
+            choices = [
+                (
+                    "",
+                    (
+                        "Choose replacement"
+                        if outgoing
+                        else "Choose a player to sell first"
+                    ),
+                )
+            ]
             for player in self.transfer_players:
                 if player["position"] != position:
                     continue
@@ -399,7 +420,7 @@ class DecisionInputForm(PlanningInputForm):
                 choices.append(
                     (
                         player["id"],
-                        f"{player['name']} · {player['club']} · {difference:+.1f} xPts",
+                        f"{player['name']} · {player['club']} · {difference:+.1f} pts",
                     )
                 )
             self.fields[f"in_{index}"] = forms.TypedChoiceField(
@@ -460,7 +481,7 @@ class DecisionInputForm(PlanningInputForm):
             else:
                 cleaned[field] = (
                     Decimal(defaults[field]) / 10
-                    if field == "bank"
+                    if field == "bank" and defaults[field] is not None
                     else defaults[field]
                 )
         cleaned["squad_confirmed"] = True
@@ -473,7 +494,7 @@ class DecisionInputForm(PlanningInputForm):
                     if tenths > engine.players[pid].get("now_cost", 0):
                         self.add_error(
                             f"sell_{index}",
-                            "Use the selling price shown in FPL; it cannot exceed the current purchase price.",
+                            "Enter the FPL selling price. It must be at or below the purchase price.",
                         )
                     price_overrides[str(pid)] = tenths
             if pid in engine.players:

@@ -150,19 +150,22 @@ def test_post_tracking_works_and_reactivates_existing_record(client, manager, ri
     client.force_login(manager)
     tracked = TrackedTeam.objects.create(user=manager, team=rival, active=False)
     with patch("rivals.views.team_views.enqueue_team"):
-        assert (
-            client.post(reverse("rivals:teams.track", args=[rival.pk])).status_code
-            == 302
+        response = client.post(
+            reverse("rivals:teams.track", args=[rival.pk]),
+            {"next": "https://outside.example/"},
         )
+        assert response.url == reverse("rivals:dashboard")
     tracked.refresh_from_db()
     assert tracked.active
     assert TrackedTeam.objects.filter(user=manager, team=rival).count() == 1
     with patch("rivals.views.team_views.enqueue_team"):
         response = client.get(reverse("rivals:teams.show", args=[rival.pk]))
-    assert b"Untrack Rival" in response.content
-    assert (
-        client.post(reverse("rivals:teams.untrack", args=[rival.pk])).status_code == 302
+    assert b"Stop tracking" in response.content
+    watchlist = reverse("rivals:dashboard") + "#watchlist"
+    response = client.post(
+        reverse("rivals:teams.untrack", args=[rival.pk]), {"next": watchlist}
     )
+    assert response.url == watchlist
     assert not TrackedTeam.objects.filter(user=manager, team=rival).exists()
 
 

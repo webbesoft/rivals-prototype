@@ -111,7 +111,7 @@
   padding-block: 26px 32px;
   border-top: 1px solid var(--rule);
   color: var(--soft-ink);
-  font-size: 10px;
+  font-size: 12px;
 }
 .app-footer > div { display: flex; align-items: center; gap: 12px; }
 .app-footer .app-brand { font-size: 18px; }
@@ -493,7 +493,7 @@
   min-height: 44px;
   font-family: inherit;
 }
-.matchday-app input::placeholder { color: #738071; }
+.matchday-app input::placeholder { color: var(--soft-ink); }
 .matchday-app .app-content label { text-transform: none; letter-spacing: 0; font-weight: 600; }
 
 /* The scorecard remains the first view and keeps its refresh/status contract. */
@@ -613,6 +613,7 @@
   .app-auth { gap: 40px; width: calc(100% - 64px); }
 }
 @media (max-width: 760px) {
+  .app-form input { font-size: 16px; }
   .app-header-inner, .app-footer { width: calc(100% - 40px); }
   .app-header-inner { min-height: 78px; }
   .app-desktop-nav { display: none; }

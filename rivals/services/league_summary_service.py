@@ -223,10 +223,12 @@ def large_league_context(user, league, context, params):
         if user.team_id
         else False
     )
-    tracked_ids = set(
-        user.tracked_teams.filter(active=True).values_list("team_id", flat=True)
+    tracked_entries = dict(
+        user.tracked_teams.filter(active=True).values_list("team__fpl_team_id", "team_id")
     )
-    tracked_ids.add(user.team_id)
+    for row in rows:
+        row["tracked_team_id"] = tracked_entries.get(str(row["entry"]))
+    tracked_ids = {*tracked_entries.values(), user.team_id}
     tracked = (
         LeagueRankSnapshot.objects.filter(
             team_id__in=tracked_ids, mini_league=league, season=season

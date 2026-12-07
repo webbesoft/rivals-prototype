@@ -48,7 +48,7 @@ def test_preview_save_roll_and_reselect(client, manager, api):
             assert {p["id"] for p in players if p["incoming"]} == {17, 18}
             assert {p["id"] for p in players} == set(route["ids"])
             assert week["points"] == round(line["points"], 1)
-        assert "Save this plan" in preview.content.decode()
+        assert "Use this plan" in preview.content.decode()
         confirm = client.post(
             reverse("rivals:decisions.save"), {"choice": route["save_token"]}
         )
@@ -369,9 +369,54 @@ def test_route_pitch_has_substitution_controls(client, manager, api):
             reverse("rivals:decisions.workspace"),
             {"results": "1", "preview_route": chosen["key"]},
         )
-        assert "Save this plan" in results.content.decode()
+        assert "Use this plan" in results.content.decode()
         route = results.context["outlook_route"]
         assert route["key"] == chosen["key"]
         client.post(reverse("rivals:decisions.save"), {"choice": route["save_token"]})
         reopened = client.get(reverse("rivals:decisions.preview"))
         assert reopened.context["outlook_route"]["lineups"][0] == chosen["lineups"][0]
+
+
+def test_edit_inactive_transfer_plan_stays_private_until_save(client, manager, api):
+    login(client, manager)
+    engine = DecisionEngine(manager, api).load()
+    url = reverse("rivals:decisions.workspace")
+    payload = dict(form_data(engine), out_1=8, in_1=18)
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        report = client.post(url, payload).context["report"]
+        route = report["manual"]
+        client.post(reverse("rivals:decisions.save"), {"choice": route["save_token"]})
+        source = TeamPlanningInput.objects.get().active_decision
+        client.post(
+            reverse("rivals:decisions.save"),
+            {"choice": report["baseline"]["save_token"]},
+        )
+        active = TeamPlanningInput.objects.get().active_decision
+        edit = client.get(url, {"editor": 1, "plan": source.pk})
+        assert edit.context["form"]["out_1"].value() == 8
+        assert edit.context["form"]["in_1"].value() == 18
+        assert TeamPlanningInput.objects.get().active_decision_id == active.pk
+
+        payload.update(
+            plan=source.pk,
+            revision=source.fingerprint,
+            edit_state=edit.context["edit_state"],
+            out_1=3,
+            in_1=17,
+        )
+        preview = client.post(url, payload)
+        assert preview.context["edit_preview"]["key"] == "3:17"
+        assert TeamPlanningInput.objects.get().manual_moves == [[8, 18]]
+        assert TeamPlanningInput.objects.get().active_decision_id == active.pk
+
+        stale = client.post(url, {**payload, "revision": "old", "edit_action": "save"})
+        assert "changed" in stale.context["decision_error"]
+        assert TeamPlanningInput.objects.get().active_decision_id == active.pk
+        saved = client.post(url, {**payload, "edit_action": "save"})
+        assert saved.url == reverse("rivals:decisions")
+        source.refresh_from_db()
+        assert TeamPlanningInput.objects.get().active_decision_id == source.pk
+        assert source.snapshot["chosen"]["key"] == "3:17"
+        assert source.snapshot["revisions"][0]["chosen"]["key"] == "8:18"
+        assert DecisionRecord.objects.count() == 2
+        assert client.get(url, {"editor": 1, "plan": 999999}).status_code == 404

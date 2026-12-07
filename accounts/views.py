@@ -107,7 +107,7 @@ def login_view(request):
 @require_POST
 def logout_view(request):
     logout(request)
-    messages.success(request, "You have been logged out successfully.")
+    messages.success(request, "You’re logged out.")
     return redirect("core:index")
 
 
@@ -317,7 +317,7 @@ def update_timezone_view(request):
     users.update(timezone=form.cleaned_data["timezone"], updated_at=timezone.now())
     if browser_default:
         return HttpResponse(status=204)
-    messages.success(request, "Timezone saved. Times now follow your preference.")
+    messages.success(request, "Timezone saved.")
     return redirect("accounts:profile")
 
 

@@ -1,13 +1,9 @@
 <c-layouts.base title="Log in - RivalSpy">
   <div class="app-auth app-auth-login">
     <div class="app-auth-intro">
-      <p class="app-kicker">Back for the next gameweek</p>
-      <h1 class="app-page-title">The chase<br><em>continues.</em></h1>
-      <p class="app-lede">Your squad, your rivals and the race for first. Pick up where you left off.</p>
-      <p class="app-auth-note">One good captain call.<br>A very different Monday.</p>
+      <h1 class="app-page-title">Log in to RivalSpy</h1>
     </div>
-    <section class="app-panel app-auth-card" aria-labelledby="login-title">
-      <h2 id="login-title" class="app-section-title">Log in to RivalSpy</h2>
+    <section class="app-panel app-auth-card" aria-label="Login details">
       {% include 'partials/account_messages.html' %}
       <form method="POST" action="{% url 'accounts:login' %}" class="app-form">
         {% csrf_token %}
@@ -25,7 +21,7 @@
         <button type="submit" class="app-primary-button">Log in <span aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></button>
       </form>
       <p class="app-auth-switch"><a href="{% url 'accounts:password_reset' %}">Forgot your password?</a></p>
-      <p class="app-auth-switch">New to the league? <a href="{% url 'accounts:signup' %}">Create an account</a></p>
+      <p class="app-auth-switch">New to RivalSpy? <a href="{% url 'accounts:signup' %}">Create an account</a></p>
     </section>
   </div>
 </c-layouts.base>

@@ -17,7 +17,7 @@
       </label>
       {% if digest_form.enabled.errors %}<div role="alert" class="briefing-field-errors">{{ digest_form.enabled.errors }}</div>{% endif %}
       <label class="briefing-toggle-row" for="{{ digest_form.paused.id_for_label }}">
-        <span class="briefing-toggle-copy"><strong>Pause delivery</strong><span id="briefing-paused-help">Take a break while keeping your delivery preferences.</span></span>
+        <span class="briefing-toggle-copy"><strong>Pause delivery</strong><span id="briefing-paused-help">Keep your settings for when you resume.</span></span>
         {{ digest_form.paused }}
       </label>
       {% if digest_form.paused.errors %}<div role="alert" class="briefing-field-errors">{{ digest_form.paused.errors }}</div>{% endif %}
@@ -30,17 +30,17 @@
       <summary>Estimates and AI usage</summary>
       <p>Briefings use your latest available squad and financial estimates. Recent transfers and team news can change the advice. Previews and emails use your saved Gemini key and share the same usage limits. If Gemini is unavailable, the forecast and structured advice are still included.</p>
     </details>
-    <div class="briefing-settings-footer"><p>Delivery stays off until you opt in and save. Enabled emails may incur Google API charges using your saved key and share your preview limits.</p><button type="submit" class="app-primary-button">Save preferences</button></div>
+    <div class="briefing-settings-footer"><p>To start delivery, enable emails and save. Emails and previews share usage limits and may incur Google API charges.</p><button type="submit" class="app-primary-button">Save preferences</button></div>
   </form>
 </section>
 
 <section class="app-panel briefing-settings-card" aria-labelledby="briefing-preview-heading">
-  <div class="briefing-settings-heading"><div><h2 id="briefing-preview-heading" class="app-section-title">Preview your briefing</h2><p>Check the next briefing here or send a test to your verified email.</p></div></div>
+  <div class="briefing-settings-heading"><div><h2 id="briefing-preview-heading" class="app-section-title">Preview your briefing</h2><p>Read a preview here or send it to your verified email.</p></div></div>
   <form method="POST" action="{% url 'accounts:digests' %}" class="briefing-preview-actions">{% csrf_token %}
     <button type="submit" name="action" value="preview" class="app-secondary-button">Prepare preview</button>
     <button type="submit" name="action" value="test" class="app-secondary-button">Email me a test</button>
   </form>
-  <p class="briefing-preview-note">Preparation can take a minute. Neither action enables scheduled delivery.</p>
+  <p class="briefing-preview-note">Allow a minute for preparation. Your delivery schedule stays the same.</p>
 </section>
 
 <section class="app-panel briefing-settings-card" aria-labelledby="briefing-history-heading">

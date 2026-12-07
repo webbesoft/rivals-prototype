@@ -10,7 +10,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from core.rate_limits import rate_limit
 from rivals.forms import FreeHitForm
-from rivals.models import WindowSearch, SyncState
+from rivals.models import DecisionRecord, WindowSearch, SyncState
 from rivals.services.decision_engine import DecisionEngine, DecisionUnavailable, digest
 from rivals.services.window_planner import BOOST, FREE_HIT, WindowPlanner, freeze_window
 from rivals.services.window_results import (
@@ -25,6 +25,7 @@ from rivals.services.window_results import (
     window_overview,
 )
 from rivals.services.saved_window import (
+    covers_deadline,
     save_path,
     selected_decision,
 )
@@ -108,10 +109,47 @@ def named_route(route, frame, query):
     return {**route, "trail": trail}
 
 
+def editing_window(request, frame):
+    plan_id = request.GET.get("plan", request.POST.get("plan"))
+    if plan_id is None:
+        return None
+    if not plan_id.isascii() or not plan_id.isdecimal() or len(plan_id) > 19:
+        raise ValueError("Open the plan from Saved plans.")
+    record = DecisionRecord.objects.filter(
+        pk=plan_id,
+        user=request.user,
+        team_id=request.user.team_id,
+        season=frame["season"],
+        snapshot__window__isnull=False,
+    ).first()
+    if not record or not covers_deadline(record, frame["weeks"][0]):
+        raise ValueError("This saved plan is unavailable for the next deadline.")
+    revision = request.GET.get("revision", request.POST.get("revision"))
+    if (
+        request.method == "POST" or revision is not None
+    ) and revision != record.fingerprint:
+        raise ValueError("This plan changed or expired. Reopen it from Saved plans.")
+    return record
+
+
+def week_fields(row, frame):
+    fields = {"week": str(row["gameweek"]), "chip": row["chip"] or "none"}
+    if not row["moves"] and row["chip"] != FREE_HIT:
+        fields["move"] = "roll"
+    if len(row["moves"]) == 1:
+        transfer = row["moves"][0]
+        incoming = frame["players"].get(str(transfer["in"]), {})
+        if incoming.get("buy") and transfer["in"] not in frame["ids"]:
+            fields.update({"move": "buy", "in": str(transfer["in"])})
+            if transfer["out"] in frame["ids"]:
+                fields["out"] = str(transfer["out"])
+    return fields
+
+
 def window_context(request):
     user = request.user
     if not user.team_id:
-        return {"error": "Connect an FPL team to see its plan."}
+        return {"error": "Connect your FPL team to plan transfers.", "needs_team": True}
     base = published(user)
     from django.utils import timezone
 
@@ -123,8 +161,19 @@ def window_context(request):
         .first()
     )
     if not base:
-        return {"waiting": True, "retrying": status == "error"}
+        return {
+            "waiting": True,
+            "retrying": status == "error",
+            "query": request.GET.urlencode(),
+        }
     frame = base.frame
+    try:
+        edit_plan = editing_window(request, frame)
+    except ValueError as error:
+        return {"error": str(error)}
+    edit_params = (
+        {"plan": edit_plan.pk, "revision": edit_plan.fingerprint} if edit_plan else {}
+    )
     stale = request.session.get("stale_window") == [
         base.pk,
         base.prepared_at.isoformat(),
@@ -173,24 +222,22 @@ def window_context(request):
         routes[-1]["free_hit_comparisons"] = comparisons
     if pin:
         if pinned:
-            label = (
-                "Highest projected points with pins"
-                if personal
-                else "Your pinned decision"
-            )
+            label = "Best score with your choices" if personal else "Your choices"
             add(row, row.result["paths"][0], label)
         if (
             not pinned
             or row.result["paths"][0]["rows"] != base.result["paths"][0]["rows"]
         ):
-            add(base, base.result["paths"][0], "Best without pins")
+            add(base, base.result["paths"][0], "Best score without your choices")
     else:
         for route in base.result["paths"]:
             add(base, route)
-    active = selected_decision(user, frame["season"], frame["weeks"][0])
+    active = edit_plan or selected_decision(user, frame["season"], frame["weeks"][0])
     warning = ""
     if active:
         saved, current, warning = saved_route(base, active)
+        if edit_plan and not saved:
+            saved, current = edit_plan.snapshot["window"], False
         if saved and current:
             add(base, saved, "Your saved plan")
             if not active.snapshot.get("window"):
@@ -205,6 +252,14 @@ def window_context(request):
                 routes[-1]["free_hit_token"] = saved_free_hit_token(
                     base, active, saved, current
                 )
+        if edit_plan and saved:
+            if current and not stale:
+                routes[-1]["free_hit_token"] = window_choice_token(
+                    base, edit_plan.fingerprint
+                )
+            routes[-1]["editing_saved"] = True
+            if not pin:
+                routes.insert(0, routes.pop())
     baseline = base.result["baseline"]
     latest = [r for r in routes if r["label"] != "Your saved plan · at save time"]
     for route in latest:
@@ -214,7 +269,45 @@ def window_context(request):
             {**r, "gain": r["points"] - b["points"]}
             for r, b in zip(route["rows"], baseline["rows"], strict=True)
         ]
+    editor = {"week": str(frame["weeks"][0])}
+    for route in routes:
+        rows = []
+        for week_row in route["rows"]:
+            week = week_row["gameweek"]
+            if week not in frame["weeks"]:
+                rows.append(week_row)
+                continue
+            fields = week_fields(week_row, frame)
+            if route.get("editing_saved") and week == frame["weeks"][0]:
+                editor = fields
+            rows.append(
+                {
+                    **week_row,
+                    "edit_query": urlencode(
+                        {
+                            **edit_params,
+                            **{f"edit_{k}": v for k, v in fields.items()},
+                        }
+                    ),
+                }
+            )
+        route["editor_rows"] = rows
+    if any(k in request.GET for k in ("edit_week", "week", "move", "chip")):
+        prefix = "edit_" if "edit_week" in request.GET else ""
+        editor = {
+            k: request.GET.get(f"{prefix}{k}", "")
+            for k in ("week", "move", "chip", "in", "out")
+        }
+    if editor["week"] != "all" and editor["week"] not in map(str, frame["weeks"]):
+        if editor["week"]:
+            pin_error = "That gameweek is outside the current forecast. Choose another gameweek."
+            editor = {}
+        editor["week"] = str(frame["weeks"][0])
     return {
+        "edit_plan": edit_plan,
+        "edit_query": urlencode(edit_params),
+        "editor": editor,
+        "editor_first": bool(edit_plan or "edit_week" in request.GET or pin_error),
         "routes": routes,
         "has_window_plan": bool(
             active
@@ -238,11 +331,14 @@ def window_context(request):
         "no_match": row.complete and not row.result["paths"],
         "warning": warning,
         "pin_error": pin_error,
-        "query": urlencode(pin),
-        "owned": [(p, frame["players"][str(p)]["name"]) for p in frame["ids"]],
+        "query": urlencode({**edit_params, **pin}),
+        "owned": [
+            (p, frame["players"][str(p)]["name"], frame["players"][str(p)]["pos"])
+            for p in frame["ids"]
+        ],
         "pool": sorted(
             (
-                (int(p), v["name"])
+                (int(p), v["name"], v["pos"])
                 for p, v in frame["players"].items()
                 if v["buy"] and int(p) not in frame["ids"]
             ),
@@ -352,6 +448,7 @@ def save_window(request, free_hit_week=None):
             raise ValueError(
                 "Your forecast changed. Review the refreshed paths before saving."
             )
+        edit_plan = editing_window(request, frame)
         choices = row.result["paths"]
         if personal := row.result.get("personal"):
             choices = [personal, *choices]
@@ -367,9 +464,18 @@ def save_window(request, free_hit_week=None):
                 route = saved
                 source_record = active
         if not route and free_hit_week is not None and not row.pin:
-            active = selected_decision(request.user, frame["season"], frame["weeks"][0])
+            active = edit_plan or selected_decision(
+                request.user, frame["season"], frame["weeks"][0]
+            )
             if active and active.fingerprint == route_hash:
-                route, _, _ = saved_route(row, active)
+                if edit_plan:
+                    solver = WindowPlanner(frame)
+                    replayed = solver.replay(active.snapshot["window"]["rows"])
+                    baseline = solver.replay(row.result["baseline"]["rows"])
+                    if replayed and baseline:
+                        route = solver.describe(replayed, baseline)
+                else:
+                    route, _, _ = saved_route(row, active)
                 source_record = active
         if not route:
             raise ValueError(
@@ -394,7 +500,7 @@ def save_window(request, free_hit_week=None):
                     {
                         **editor,
                         "choice": request.POST["choice"],
-                        "query": urlencode(pin),
+                        "query": request.GET.urlencode() or urlencode(pin),
                     },
                 )
             route_hash = digest(route)
@@ -407,7 +513,7 @@ def save_window(request, free_hit_week=None):
             digest([row.fingerprint, route_hash]),
             engine.model_info(),
             engine.inputs(),
-            resume=source_record if free_hit_week is not None else None,
+            resume=edit_plan or (source_record if free_hit_week is not None else None),
         )
         messages.success(request, "Transfer and chip plan saved.")
         return redirect("rivals:decisions")
@@ -425,4 +531,10 @@ def save_window(request, free_hit_week=None):
                 else "Review your latest plan before saving."
             ),
         )
-        return redirect(reverse("rivals:decisions", query=request.GET or pin))
+        return redirect(
+            reverse(
+                "rivals:decisions",
+                query={**(request.GET.dict() or pin), "ahead": 1},
+                fragment="window-planner",
+            )
+        )

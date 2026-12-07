@@ -42,5 +42,5 @@
   {% endif %}
 
   {% if outlook_route.unknown %}<p>{{ outlook_route.unknown|join:" · " }}{% if "Confirm selling prices" in outlook_route.unknown %} · Bank is an upper bound{% endif %}</p>{% endif %}
-  {% if outlook_route.save_token and not saved_outlook %}<form method="post" action="{% url 'rivals:decisions.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ outlook_route.save_token }}"><button class="app-primary-button">Save this plan</button></form>{% endif %}
+  {% if outlook_route.save_token and not saved_outlook %}<form method="post" action="{% url 'rivals:decisions.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ outlook_route.save_token }}"><button class="app-primary-button">Use this plan</button></form>{% endif %}
 </section>

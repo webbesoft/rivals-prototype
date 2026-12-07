@@ -751,7 +751,7 @@ def test_workspace_renders_and_saves_confirmed_inputs_without_executing_transfer
     client.force_login(manager)
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
         get = client.get(reverse("rivals:decisions.workspace"))
-        assert get.status_code == 200 and "Compare options" in get.content.decode()
+        assert get.status_code == 200 and "Compare transfers" in get.content.decode()
         engine = DecisionEngine(manager, api).load()
         response = client.post(reverse("rivals:decisions.workspace"), form_data(engine))
     assert response.status_code == 200
@@ -831,7 +831,7 @@ def test_journal_handles_empty_and_unconfirmed_costs_without_showing_zero(manage
     client = Client()
     client.force_login(manager)
     assert (
-        "Your first move starts here"
+        "No saved plans yet"
         in client.get(reverse("rivals:decisions.journal")).content.decode()
     )
     DecisionRecord.objects.create(
@@ -910,7 +910,7 @@ def test_save_gw12_with_rival_timestamp_keeps_gw11_and_displays_both(
     assert list(journal.context["decisions"]) == [current, previous]
     assert "GW12" in journal.content.decode()
     assert "GW11" in journal.content.decode()
-    assert "Plan saved to your decision journal." in response.content.decode()
+    assert "Plan saved and active." in response.content.decode()
     assert report["rival"]["updated_at"] == updated_at
 
 
@@ -1103,8 +1103,8 @@ def test_preview_renders_squad_without_running_transfer_search(manager, api, rou
         response = client.get(reverse(route))
     html = response.content.decode()
     if route == "rivals:decisions":
-        assert "Transfer and chip planner" in html
-        assert f'hx-get="{reverse("rivals:decisions.preview")}" hx-trigger="load"' in html
+        assert "Plan ahead" in html and "Transfer and chip planner" not in html
+        assert f'hx-get="{reverse("rivals:decisions.workspace")}" hx-trigger="load"' in html
         assert "decision-results" not in html
     else:
         assert "Your gameweek outlook" in html and 'name="out_1"' in html
@@ -1167,7 +1167,7 @@ def test_planner_controls_and_pitch_have_a_full_page_fallback(manager, api):
     html = response.content.decode()
     assert response.status_code == 200 and "<!DOCTYPE html>" in html
     assert "css/matchday.css" in html and 'name="owned_14"' in html
-    assert "Transfer and chip planner" in html and "Your gameweek outlook" in html
+    assert "Plan ahead" in html and "Your gameweek outlook" in html
     assert 'hx-trigger="click once"' not in html and "?editor=1" not in html
 
 
@@ -1189,7 +1189,7 @@ def test_editor_load_does_not_recompute_transfer_report(manager, api):
             HTTP_HX_REQUEST="true",
         )
     html = response.content.decode()
-    assert "Compare options" in html and 'name="owned_14"' in html
+    assert "Compare transfers" in html and 'name="owned_14"' in html
     assert "Transfer versus hold" not in html
     assert "<!DOCTYPE html>" not in html
 
@@ -1282,6 +1282,9 @@ def test_rival_selector_is_bounded_searchable_and_keeps_selected_rival(manager, 
         )
         assert response.status_code == 200 and "Rival 74" in response.content.decode()
         assert response.content.decode().count("<option") == 2
+        empty = client.get(reverse("rivals:decisions.rivals"), {"target_league": ""})
+        assert empty.status_code == 200 and empty.content.count(b"<option") == 1
+        assert "requestSubmit" not in str(form["target_league"])
         assert (
             client.get(
                 reverse("rivals:decisions.rivals"), {"target_league": league.pk + 999}
@@ -1867,7 +1870,7 @@ def test_planner_opens_with_results_and_no_confirmation_tasks(manager, api):
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
         response = client.get(reverse("rivals:decisions.workspace"))
     html = response.content.decode()
-    assert html.index("Before the next deadline") < html.index("Adjust estimates")
+    assert html.index("Suggested plan") < html.index("Use this plan") < html.index("Compare transfers")
     assert "Needs confirmation" not in html and "Confirm your squad" not in html
     assert 'name="starters"' in html
     from html.parser import HTMLParser

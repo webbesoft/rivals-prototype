@@ -15,7 +15,9 @@ function setup({ sells = ['', ''], buys = ['', ''], loaded = true, horizon = 3, 
   const changes = [];
   const horizonControl = { name: 'horizon', value: String(horizon) };
   const windowLabel = { textContent: '' };
-  const form = { elements: { horizon: horizonControl }, addEventListener: (name, handler) => {
+  const summary = { textContent: '' };
+  const form = { elements: { horizon: horizonControl, free_transfers: {value:'1'}, bank: {value:'0.0'} },
+    querySelector: () => summary, addEventListener: (name, handler) => {
     assert.equal(name, 'change');
     changes.push(handler);
   } };
@@ -44,8 +46,9 @@ function setup({ sells = ['', ''], buys = ['', ''], loaded = true, horizon = 3, 
     Option: function (text, value) { this.text = text; this.value = value; },
   });
   return {
+    afterSwap: detail => listeners['htmx:afterSwap']({detail}),
     changeWeek: target => listeners.change({ target }),
-    controls, changes, horizon: horizonControl, windowLabel,
+    controls, changes, summary, horizon: horizonControl, windowLabel,
     change: target => changes.forEach(handler => handler({ target })),
     ready: () => listeners.DOMContentLoaded(),
     load: (event = { detail: { elt: route } }) => listeners['htmx:load'](event),
@@ -123,27 +126,28 @@ test('a lazy-loaded planner initialises once after HTMX inserts the form', () =>
 
 test('Buy labels include the club and signed expected points difference versus Sell', () => {
   const { controls } = setup({ sells: ['3', '5'] });
-  assert.equal(controls.in_1.options.find(option => option.value === '5').text, 'Other midfielder · AVL · +3.0 xPts');
-  assert.equal(controls.in_2.options.find(option => option.value === '3').text, 'Midfielder · LIV · -3.0 xPts');
-  assert.equal(controls.in_1.options.find(option => option.value === '3').text, 'Midfielder · LIV · +0.0 xPts');
+  assert.equal(controls.in_1.options.find(option => option.value === '5').text, 'Other midfielder · AVL · +3.0 pts');
+  assert.equal(controls.in_2.options.find(option => option.value === '3').text, 'Midfielder · LIV · -3.0 pts');
+  assert.equal(controls.in_1.options.find(option => option.value === '3').text, 'Midfielder · LIV · +0.0 pts');
 });
 
 test('changing Sell to another midfielder recalculates the points differences', () => {
   const { controls, change } = setup({ sells: ['3', ''], buys: ['5', ''] });
   controls.out_1.value = '5';
   change(controls.out_1);
-  assert.equal(controls.in_1.options.find(option => option.value === '3').text, 'Midfielder · LIV · -3.0 xPts');
+  assert.equal(controls.in_1.options.find(option => option.value === '3').text, 'Midfielder · LIV · -3.0 pts');
   assert.equal(controls.in_1.value, '5');
 });
 
 test('changing Plan ahead updates both point differences and the displayed gameweek range', () => {
-  const { controls, horizon, windowLabel, change } = setup({ sells: ['3', '5'], buys: ['5', '3'] });
+  const { controls, horizon, windowLabel, change, summary } = setup({ sells: ['3', '5'], buys: ['5', '3'] });
   assert.equal(windowLabel.textContent, 'GW11–13');
   horizon.value = '6';
   change(horizon);
   assert.equal(windowLabel.textContent, 'GW11–16');
-  assert.equal(controls.in_1.options.find(option => option.value === '5').text, 'Other midfielder · AVL · +18.0 xPts');
-  assert.equal(controls.in_2.options.find(option => option.value === '3').text, 'Midfielder · LIV · -18.0 xPts');
+  assert.equal(summary.textContent, '1 free transfer · £0.0m · 6 gameweeks');
+  assert.equal(controls.in_1.options.find(option => option.value === '5').text, 'Other midfielder · AVL · +18.0 pts');
+  assert.equal(controls.in_2.options.find(option => option.value === '3').text, 'Midfielder · LIV · -18.0 pts');
   assert.equal(controls.in_1.value, '5');
   assert.equal(controls.in_2.value, '3');
 });
@@ -172,4 +176,14 @@ test('rescanning after page load and unrelated HTMX updates preserves the curren
   page.changeWeek({ closest: () => null });
   assert.equal(page.changes.length, 1);
   assert.equal(page.controls.in_1.value, '5');
+});
+
+test('comparing transfers moves focus to the result or error', () => {
+  const { afterSwap } = setup();
+  let focused = false;
+  const target = {querySelector: () => ({focus: () => { focused = true; }})};
+  afterSwap({target});
+  assert.equal(focused, false);
+  afterSwap({target, requestConfig: {elt: {matches: () => true}}});
+  assert.equal(focused, true);
 });

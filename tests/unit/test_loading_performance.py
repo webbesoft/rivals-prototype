@@ -42,7 +42,7 @@ def test_squad_shows_a_compact_outlook_and_loads_the_lineup_automatically():
     assert 'aria-label="Loading squad lineup"' in html
     assert "Projected lineup" in html and 'hx-trigger="load"' in html
     assert "skeleton--outlook" not in html and "outlook-slot" not in html
-    assert "Review projected path" in html and "Compare paths" not in html
+    assert "View six-week plan" in html and "Compare paths" not in html
 
 
 def test_planner_cold_start_waits_for_the_worker():

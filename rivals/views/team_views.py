@@ -7,6 +7,7 @@ from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods, require_POST
 
+from accounts.passwordless import safe_next
 from rivals.forms import PlanningInputForm
 from core.rate_limits import rate_limit
 from rivals.models import Player, Team, TeamPlanningInput
@@ -47,7 +48,7 @@ def team_show(request, team_id=None, section="squad"):
     sections = [
         ("squad", "Squad", "teams.show"),
         ("performance", "Performance", "teams.performance"),
-        ("transfers", "Transfers & Intel", "teams.transfers"),
+        ("transfers", "Transfers & team news", "teams.transfers"),
         ("history", "History", "teams.history"),
         ("achievements", "Achievements", "teams.achievements"),
     ]
@@ -175,27 +176,33 @@ def dismiss_achievements(request):
 @rate_limit("refresh")
 def team_track(request, team_id):
     team = get_object_or_404(Team, id=team_id)
+    next_url = safe_next(
+        request, request.POST.get("next", reverse("rivals:teams.show", args=[team.id]))
+    )
 
     try:
         track_team(request.user, team)
     except TrackingLimitReached as error:
         messages.error(request, str(error))
-        return redirect("rivals:teams.show", team_id=team.id)
+        return redirect(next_url)
 
     enqueue_team(team.id, force=True)
-    messages.success(request, "Team is now being tracked.")
+    messages.success(request, f"You’re tracking {team.team_name}.")
 
-    return redirect("rivals:teams.show", team_id=team.id)
+    return redirect(next_url)
 
 
 @login_required
 @require_POST
 def team_untrack(request, team_id):
     team = get_object_or_404(Team, id=team_id)
+    next_url = safe_next(
+        request, request.POST.get("next", reverse("rivals:teams.show", args=[team.id]))
+    )
     request.user.tracked_teams.filter(team=team).delete()
-    messages.success(request, "Team untracked successfully!")
+    messages.success(request, f"You stopped tracking {team.team_name}.")
 
-    return redirect("rivals:teams.show", team_id=team.id)
+    return redirect(next_url)
 
 
 @login_required

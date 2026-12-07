@@ -2,21 +2,37 @@
 {% load static %}
 <div class="rv-wrap rv-planner" data-remote-panel data-loading-message="Loading your squad forecast…" data-error-message="We couldn't load your plan. Please try again." data-timeout-message="Loading your forecast took too long. Reload this page to try again.">
   {% include "partials/account_messages.html" %}
-  <header class="rv-page-heading"><div><p class="rv-eyebrow">Transfer planner</p><h1>Your next move.</h1></div><nav class="rv-page-actions"><a class="app-secondary-button" href="{% url 'rivals:decisions.journal' %}">Saved plans</a></nav></header>
+  <header class="rv-page-heading">
+    <h1>Transfer planner</h1>
+    <nav class="rv-page-actions" aria-label="Planner">
+      {% if ahead %}<a class="app-secondary-button" href="{% url 'rivals:decisions' %}">Next deadline</a>{% else %}<a id="window-planner" class="app-secondary-button" href="{% url 'rivals:decisions' %}?ahead=1#window-planner">Plan ahead</a>{% endif %}
+      <a class="app-secondary-button" href="{% url 'rivals:decisions.journal' %}">Saved plans</a>
+    </nav>
+  </header>
   <p data-panel-status role="status" hidden class="my-4 text-sm"></p>
-  {% if show_window %}{% include "partials/window_planner.html" %}{% endif %}
+  {% if not ahead %}
   <div id="decision-workspace" class="mt-5">
     {% if editor_form %}
-    {% include "partials/decision_form.html" with form=editor_form %}
-    {% elif show_window and not report and not decision_error %}
-    <div hx-get="{% url 'rivals:decisions.preview' %}" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout":30000}'><p class="window-meta" role="status">Loading squad pitch and transfer controls…</p></div>
-    <noscript><a href="?lineup=1#decision-workspace">Squad pitch and transfer controls</a></noscript>
+      {% include "partials/decision_form.html" with form=editor_form %}
+    {% elif full_workspace %}
+      {% include "partials/decision_workspace.html" %}
+    {% elif report or decision_error %}
+      {% include "partials/decision_preview.html" %}
     {% else %}
-    {% include "partials/decision_preview.html" %}
+      <div hx-get="{% url 'rivals:decisions.workspace' %}" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout":120000}'>
+        <p role="status" class="window-meta">Loading your next deadline…</p>
+        <a href="{% url 'rivals:decisions.workspace' %}?page=1">View deadline plan</a>
+      </div>
     {% endif %}
   </div>
+  {% endif %}
+  {% if show_window %}{% include "partials/window_planner.html" %}{% endif %}
 </div>
+{% if not ahead %}<script>
+  if (location.hash === '#window-planner') location.replace(document.getElementById('window-planner').href);
+</script>{% endif %}
 <script src="{% static 'js/team-panels.js' %}"></script>
 <script src="{% static 'js/planned-lineup.js' %}?v=3"></script>
 <script src="{% static 'js/transfer-route.js' %}"></script>
+<script src="{% static 'js/window-editor.js' %}"></script>
 </c-layouts.base>

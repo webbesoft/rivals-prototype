@@ -1,32 +1,42 @@
-<form method="POST" action="{% url 'rivals:decisions.workspace' %}" hx-swap="innerHTML show:#decision-workspace:top" hx-post="{% url 'rivals:decisions.workspace' %}" hx-target="#decision-workspace" hx-request='{"timeout":120000}' hx-sync="closest [data-remote-panel]:replace" hx-disabled-elt="find button" class="app-panel border border-gray-200 bg-white p-5 mb-6" data-remote-panel data-loading-message="Comparing your options…" data-error-message="We couldn't update your plan. Please try again.">
+<form method="POST" action="{% url 'rivals:decisions.workspace' %}?page=1" hx-swap="innerHTML show:#decision-workspace:top" hx-post="{% url 'rivals:decisions.workspace' %}" hx-target="#decision-workspace" hx-request='{"timeout":120000}' hx-sync="closest [data-remote-panel]:replace" hx-disabled-elt="find button" class="app-panel planner-transfer-form mb-6" data-remote-panel data-loading-message="Comparing your options…" data-error-message="We couldn't update your plan. Please try again.">
   <p data-panel-status role="status" hidden class="my-4 text-sm"></p>
   {% csrf_token %}{{ form.season }}{{ form.gameweek }}{{ form.defaults_token }}{{ form.squad_confirmed }}
-  {% if form.errors %}<div role="alert" class="text-danger mb-4">{{ form.non_field_errors }}{% for field in form %}{{ field.errors }}{% endfor %}</div>{% endif %}
-  <section class="mb-4" data-transfer-route data-start-gameweek="{{ form.transfer_start_week }}"><h2 class="font-bold">Try your own transfer route</h2>
-    <p class="my-3 text-sm text-gray-600">Compare up to two moves at this deadline. Choose a player to sell to see buys in the same position. Leave both moves empty for automatic suggestions. This comparison assumes no chip.</p>
-    <p class="my-3 text-sm text-gray-600">Buy options show the club and expected player points difference versus Sell over <span data-transfer-window>GW{{ form.transfer_start_week }}{% if form.transfer_end_week != form.transfer_start_week %}–{{ form.transfer_end_week }}{% endif %}</span>, before captaincy and transfer hits.</p>
+  {% if edit_plan %}<input type="hidden" name="plan" value="{{ edit_plan.pk }}"><input type="hidden" name="revision" value="{{ edit_plan.fingerprint }}"><input type="hidden" name="edit_state" value="{{ edit_state }}">{% endif %}
+  {% if form.errors %}<div role="alert" tabindex="-1" data-transfer-result class="text-danger mb-4"><strong>Check your plan</strong>{{ form.non_field_errors }}{% for field in form %}{% if field.errors %}<a href="#{{ field.id_for_label }}">{{ field.label }}</a>{{ field.errors }}{% endif %}{% endfor %}</div>{% endif %}
+  <section class="mb-4" data-transfer-route data-start-gameweek="{{ form.transfer_start_week }}"><h2 class="app-section-title">{% if edit_plan %}Edit plan · GW{{ form.transfer_start_week }}{% else %}Compare transfers{% endif %}</h2>
+    {% if edit_plan.snapshot.chosen.deferred_week %}<p class="window-meta">Transfer scheduled for GW{{ edit_plan.snapshot.chosen.deferred_week }}.</p>{% endif %}
     {{ form.transfer_players|json_script:"transfer-route-players" }}
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-4"><label>{{ form.out_1.label }} {{ form.out_1 }}</label><label>{{ form.in_1.label }} {{ form.in_1 }}</label><label>{{ form.out_2.label }} {{ form.out_2 }}</label><label>{{ form.in_2.label }} {{ form.in_2 }}</label></div>
+    <div class="transfer-pair"><label>Sell {{ form.out_1 }}</label><label>Buy {{ form.in_1 }}</label></div>
+    <details class="transfer-second" {% if form.out_2.value or form.in_2.value or form.out_2.errors or form.in_2.errors %}open{% endif %}>
+      <summary><span class="when-closed">Add second transfer</span><span class="when-open">Second transfer</span></summary>
+      <div class="transfer-pair"><label>Sell {{ form.out_2 }}</label><label>Buy {{ form.in_2 }}</label></div>
+    </details>
+    <p class="window-meta">Buy options show the difference in estimated player points for <span data-transfer-window>GW{{ form.transfer_start_week }}–{{ form.transfer_end_week }}</span>, before captaincy and transfer hits.</p>
+    {% if not edit_plan %}<p class="window-meta">Leave both transfers empty for suggestions. No chip applies.</p>{% endif %}
   </section>
-  <section aria-label="Transfer assumptions">
-  <h3 class="font-bold">Adjust estimates or choose a rival</h3>
-  <p class="my-4 text-sm text-gray-600">Change anything that differs from your FPL team. Leave the rest as it is.</p>
+  <details class="transfer-settings" {% if form.errors %}open{% endif %}>
+    <summary><strong>Plan settings</strong><span data-settings-summary>{{ form.free_transfers.value|default_if_none:"Unknown" }} free transfer{{ form.free_transfers.value|pluralize }} · {% if form.bank.value != None %}£{{ form.bank.value }}m{% else %}Bank unknown{% endif %} · {{ form.horizon.value }} gameweeks</span><span class="transfer-change">Change</span></summary>
   <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
     <label>{{ form.free_transfers.label }}<br>{{ form.free_transfers }}</label>
     <label>{{ form.bank.label }}<br>{{ form.bank }}</label>
     <label>{{ form.horizon.label }}<br>{{ form.horizon }}</label>
     <label>{{ form.strategy.label }}<br>{{ form.strategy }}</label>
-    <label>{{ form.target_league.label }}<br>{{ form.target_league }}</label>
-    <label>{{ form.target_rival.label }}<br>{{ form.target_rival }}</label>
-    {% if form.target_league.value %}<label data-remote-panel data-loading-message="Searching rivals…" data-error-message="We couldn't search rivals. Please try again.">Search rivals<br><input type="search" name="rival_search" placeholder="Team or manager name" maxlength="100" class="border border-gray-300 p-2 max-w-full" hx-get="{% url 'rivals:decisions.rivals' %}" hx-trigger="input changed delay:350ms" hx-include="[name='target_league'], [name='target_rival']" hx-target="#id_target_rival" hx-sync="this:replace"><span data-panel-status role="status" hidden></span><span class="block text-xs text-gray-600 mt-1">Shows up to 50 matches plus your selected rival.</span></label>{% endif %}
+    <label hx-get="{% url 'rivals:decisions.rivals' %}" hx-trigger="change" hx-include="[name='target_league']" hx-target="#id_target_rival" hx-sync="closest .transfer-settings:replace">{{ form.target_league.label }}<br>{{ form.target_league }}</label>
+    <label data-rival-field>{{ form.target_rival.label }}<br>{{ form.target_rival }}</label>
+    <label data-rival-field data-remote-panel data-loading-message="Searching rivals…" data-error-message="We couldn't search rivals. Please try again.">Search rivals<br><input type="search" name="rival_search" placeholder="Team or manager name" maxlength="100" class="border border-gray-300 p-2 max-w-full" hx-get="{% url 'rivals:decisions.rivals' %}" hx-trigger="input changed delay:350ms" hx-include="[name='target_league'], [name='target_rival']" hx-target="#id_target_rival" hx-sync="closest .transfer-settings:replace"><span data-panel-status role="status" hidden></span><span class="block text-xs text-gray-600 mt-1">Up to 50 matches.</span></label>
   </div>
   <details class="mb-4" {% if form.errors %}open{% endif %}>
-    <summary class="cursor-pointer font-bold">Edit players or individual selling prices</summary>
+    <summary class="cursor-pointer font-bold">Squad and selling prices</summary>
     <p class="mt-2 text-sm">Enter the selling price shown in FPL to include that player in planned sales. Empty fields show estimates.</p>
     <div class="mt-3 grid grid-cols-1 md:grid-cols-2 gap-3">
       {% for row in form.squad_rows %}<div class="border border-gray-200 p-3 text-sm"><label>{{ row.player_field.label }} {{ row.player_field }}</label><label class="block mt-2">{{ row.price_field.label }} {{ row.price_field }}</label></div>{% endfor %}
     </div>
   </details>
-  </section>
-  <button class="app-primary-button" type="submit">Compare options</button>
+  </details>
+  {% if edit_preview %}<p class="app-notice" role="status" tabindex="-1" data-transfer-result>{% for move in edit_preview.moves %}{{ move.out_name }} → {{ move.in_name }}{% if not forloop.last %}, {% endif %}{% empty %}Keep your squad{% endfor %}{% if edit_preview.net_gain != None %} · {{ edit_preview.net_gain|stringformat:"+.1f" }} estimated points versus holding, after hits{% endif %}</p>{% endif %}
+  <div class="transfer-actions">
+    {% if edit_plan %}<button class="app-primary-button" type="submit" name="edit_action" value="save">Save and use plan</button>{% endif %}
+    <button class="{% if edit_plan %}app-secondary-button{% else %}app-primary-button{% endif %}" type="submit">Compare transfers</button>
+    {% if edit_plan %}<a href="{% url 'rivals:decisions' %}">Cancel</a>{% endif %}
+  </div>
 </form>

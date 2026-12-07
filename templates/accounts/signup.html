@@ -1,20 +1,18 @@
 <c-layouts.base title="Get started - RivalSpy">
   <div class="app-auth">
     <div class="app-auth-intro">
-      <p class="app-kicker">For the league within the league</p>
-      <h1 class="app-page-title">Bring your team.<br><em>Find your rivals.</em></h1>
-      <p class="app-lede">Connect your FPL team to follow the mini-leagues, transfers and captain calls that make every gameweek personal.</p>
-      <p class="app-auth-note">38 gameweeks.<br>Plenty of plot twists.</p>
+      <h1 class="app-page-title">Create your RivalSpy account</h1>
+      <p class="app-lede">Use your FPL team ID to connect your squad and mini-leagues.</p>
     </div>
     <section class="app-panel app-auth-card" aria-labelledby="signup-title">
-      <h2 id="signup-title" class="app-section-title">Set up your RivalSpy</h2>
+      <h2 id="signup-title" class="app-section-title">Account details</h2>
       {% include 'partials/account_messages.html' %}
       <form method="POST" action="{% url 'accounts:signup' %}" class="app-form">
         {% csrf_token %}
         <div>
           <label for="fpl_id">FPL team ID</label>
           <input type="number" id="fpl_id" name="fpl_id" min="1" inputmode="numeric" value="{{ form.fpl_id.value|default:'' }}" placeholder="e.g. 1234567" required aria-describedby="team-id-help{% if form.fpl_id.errors %} fpl-id-errors{% endif %}" {% if form.fpl_id.errors %}aria-invalid="true"{% endif %}>
-          <p id="team-id-help" class="app-field-help">The number in your FPL team page URL.</p>
+          <p id="team-id-help" class="app-field-help">Open your team’s Points page in FPL. Use the number after /entry/ in the address.</p>
           {% if form.fpl_id.errors %}<div id="fpl-id-errors" class="app-field-error">{{ form.fpl_id.errors }}</div>{% endif %}
         </div>
         <div>
@@ -33,9 +31,8 @@
           <input type="password" id="password2" name="password2" autocomplete="new-password" required {% if form.password2.errors %}aria-invalid="true" aria-describedby="password2-errors"{% endif %}>
           {% if form.password2.errors %}<div id="password2-errors" class="app-field-error">{{ form.password2.errors }}</div>{% endif %}
         </div>
-        <button type="submit" class="app-primary-button">Start tracking rivals <span aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></button>
+        <button type="submit" class="app-primary-button">Create account <span aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></button>
       </form>
-      <details class="app-team-id-help"><summary>Where do I find my team ID?</summary><p>Open your team’s Points page on the FPL website. In the address, the number after <strong>/entry/</strong> is your team ID.</p></details>
       <p class="app-auth-switch">Already have an account? <a href="{% url 'accounts:login' %}">Log in</a></p>
     </section>
   </div>

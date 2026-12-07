@@ -471,6 +471,17 @@ def test_league_api_and_html_are_paginated_deterministically(client, manager):
     )
     assert len(response.context["standings"]) == 5
     assert b"Page 3 of 3" in response.content
+    # The manager shares rank 100 with the last team on page one.
+    MiniLeagueTeam.objects.create(
+        mini_league=league, team=manager.team, current_rank=100, total_points=401
+    )
+    response = client.get(reverse("rivals:minileagues.show", args=[league.pk]))
+    assert b'href="?page=2#your-standing"' in response.content
+    response = client.get(
+        reverse("rivals:minileagues.show", args=[league.pk]), {"page": 2}
+    )
+    assert b'id="your-standing"' in response.content
+    assert b'href="#your-standing"' in response.content
 
 
 def test_transfer_history_api_has_bounded_navigation(client, manager):
