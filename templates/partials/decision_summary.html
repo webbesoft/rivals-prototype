@@ -18,7 +18,7 @@
           <span class="decision-hit">{% if report.best.hits %}{{ report.best.hits }}-point hit{% else %}No hit{% endif %}</span>
         </div>
         {% if report.best.moves %}
-        <h3 class="decision-route-names">{% if report.best.deferred_week %}Roll now · Buy for GW{{ report.best.deferred_week }} {% endif %}{% for move in report.best.moves %}<span>{{ move.out_name }} <span class="decision-transfer-arrow" aria-label="to">→</span> {{ move.in_name }}</span>{% if not forloop.last %}<span class="decision-route-plus" aria-label="and">+</span>{% endif %}{% endfor %}</h3>
+        <h3 class="decision-route-names">{% if report.best.deferred_week %}Roll now · Buy for GW{{ report.best.deferred_week }} {% endif %}{% for move in report.best.moves %}<span>{% if move.gameweek %}GW{{ move.gameweek }} · {% endif %}{{ move.out_name }} <span class="decision-transfer-arrow" aria-label="to">→</span> {{ move.in_name }}</span>{% if not forloop.last %}<span class="decision-route-plus" aria-label="and">+</span>{% endif %}{% endfor %}</h3>
         {% else %}<h3 class="decision-route-names">Keep your squad. Save a transfer.</h3>{% endif %}
         {% include "partials/transfer_date_comparison.html" %}
         <p class="decision-verdict">{% if report.best.deferred_week %}Keep your current squad for GW{{ report.gameweek }}.{% elif report.best.moves %}{% if report.best.immediate.net_gain > 0 %}More points now and over {{ report.horizon }} gameweeks.{% elif report.best.immediate.net_gain < 0 %}<strong>A longer-term move.</strong> Holding projects more points this week.{% else %}<strong>A longer-term move.</strong> No points gain this week.{% endif %}{% else %}Keep your flexibility for the next deadline.{% endif %}</p>

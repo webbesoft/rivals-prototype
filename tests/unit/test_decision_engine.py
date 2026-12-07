@@ -459,6 +459,39 @@ def test_rolling_before_a_fixture_swing_beats_buying_early(manager, api):
 
 
 @pytest.mark.django_db
+def test_free_transfer_now_can_beat_rolling_for_a_pair(manager, api):
+    engine = DecisionEngine(manager, api).load()
+    forecast_routes(engine, {17: [5, 8, 8], 18: [3, 9, 9]}, [[(3, 17), (8, 18)]])
+    report = engine.report(confirmed(engine, free_transfers=1))
+    best = report["best"]
+    assert best["deferred_week"] is None
+    assert [(m["in"], m["gameweek"]) for m in best["moves"]] == [(17, 11), (18, 12)]
+    assert best["hits"] == 0 and best["immediate"]["net_gain"] > 0
+    assert best["net_gain"] > report["transfer_timing"]["later_gain"]
+    assert 17 in best["lineups"][0]["xi"] and 18 not in best["lineups"][0]["xi"]
+
+    from rivals.views.decision_views import report_context
+
+    report_context(report, manager)
+    html = render_to_string(
+        "partials/planner_recommendation.html", {"report": report, "option": best}
+    )
+    assert "GW11 · Player 3" in html and "GW12 · Player 8" in html
+    client = Client()
+    client.force_login(manager)
+    with patch.object(DecisionEngine, "report", return_value=report):
+        response = client.post(
+            reverse("rivals:decisions.save"), {"choice": best["save_token"]}
+        )
+    assert response.status_code == 302
+    rows = DecisionRecord.objects.get(user=manager).snapshot["window"]["rows"]
+    assert [[m["in"] for m in row["moves"]] for row in rows] == [[17], [18], []]
+    assert [row["free_next"] for row in rows] == [1, 1, 2]
+    assert [row["bank"] for row in rows] == [0.5, 0.0, 0.0]
+    assert 8 in rows[0]["ids"] and 18 in rows[1]["ids"]
+
+
+@pytest.mark.django_db
 def test_deferred_pair_costs_one_hit_only_in_its_purchase_week(manager, api):
     engine = DecisionEngine(manager, api).load()
     engine.prepare(confirmed(engine, free_transfers=0))
@@ -905,7 +938,10 @@ def test_save_gw12_with_rival_timestamp_keeps_gw11_and_displays_both(
         NOW if updated_at else None
     )
     assert current.snapshot["chosen"] == option
-    assert TeamPlanningInput.objects.get(user=manager, gameweek=12).active_decision == current
+    assert (
+        TeamPlanningInput.objects.get(user=manager, gameweek=12).active_decision
+        == current
+    )
     journal = client.get(reverse("rivals:decisions.journal"))
     assert list(journal.context["decisions"]) == [current, previous]
     assert "GW12" in journal.content.decode()
@@ -1104,7 +1140,10 @@ def test_preview_renders_squad_without_running_transfer_search(manager, api, rou
     html = response.content.decode()
     if route == "rivals:decisions":
         assert "Plan ahead" in html and "Transfer and chip planner" not in html
-        assert f'hx-get="{reverse("rivals:decisions.workspace")}" hx-trigger="load"' in html
+        assert (
+            f'hx-get="{reverse("rivals:decisions.workspace")}" hx-trigger="load"'
+            in html
+        )
         assert "decision-results" not in html
     else:
         assert "Your gameweek outlook" in html and 'name="out_1"' in html
@@ -1131,7 +1170,9 @@ def test_preview_forecast_matches_full_report(manager, api):
 
 
 @pytest.mark.django_db
-def test_comparison_fragment_does_not_duplicate_editor_and_can_be_compressed(manager, api):
+def test_comparison_fragment_does_not_duplicate_editor_and_can_be_compressed(
+    manager, api
+):
     import gzip
 
     client = Client()
@@ -1161,7 +1202,11 @@ def test_planner_controls_and_pitch_have_a_full_page_fallback(manager, api):
     client.force_login(manager)
     with (
         patch("rivals.services.decision_engine.FplApiService", return_value=api),
-        patch.object(DecisionEngine, "report", side_effect=AssertionError("Page ran transfer search")),
+        patch.object(
+            DecisionEngine,
+            "report",
+            side_effect=AssertionError("Page ran transfer search"),
+        ),
     ):
         response = client.get(reverse("rivals:decisions"), {"lineup": "1"})
     html = response.content.decode()
@@ -1870,7 +1915,11 @@ def test_planner_opens_with_results_and_no_confirmation_tasks(manager, api):
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
         response = client.get(reverse("rivals:decisions.workspace"))
     html = response.content.decode()
-    assert html.index("Suggested plan") < html.index("Use this plan") < html.index("Compare transfers")
+    assert (
+        html.index("Suggested plan")
+        < html.index("Use this plan")
+        < html.index("Compare transfers")
+    )
     assert "Needs confirmation" not in html and "Confirm your squad" not in html
     assert 'name="starters"' in html
     from html.parser import HTMLParser

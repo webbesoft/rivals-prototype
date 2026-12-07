@@ -90,7 +90,7 @@ def benchmark_contenders(players):
 
 
 class DecisionEngine:
-    VERSION = "decision-v11-transfer-timing"
+    VERSION = "decision-v12-split-pair"
 
     def __init__(self, user, api=None, *, fresh_squad=False):
         self.fresh_squad = fresh_squad
@@ -476,7 +476,7 @@ class DecisionEngine:
         self._evaluations[key] = result
         return result
 
-    def candidate(self, moves, baseline, *, transfer_week=None):
+    def candidate(self, moves, baseline, *, transfer_week=None, first_move=None):
         if transfer_week is not None and transfer_week not in self.weeks:
             return None
         delay = self.weeks.index(transfer_week) if transfer_week else 0
@@ -515,19 +515,28 @@ class DecisionEngine:
         )
         projection: SquadEvaluation = self.evaluate(ids, lineup=lineup)
         free = data["free_transfers"]
+        purchase_count = len(moves)
+        opening_transfers = len(moves)
         if delay and transfer_week is not None:
+            opening_transfers = 1 if first_move else 0
+            purchase_count -= opening_transfers
+            opening = (
+                self.evaluate(first_move["ids"], lineup=first_move["lineup"])
+                if first_move
+                else baseline
+            )
             weekly = {
-                w: (baseline if w < transfer_week else projection)["weekly_points"][w]
+                w: (opening if w < transfer_week else projection)["weekly_points"][w]
                 for w in self.weeks
             }
             projection = {
                 "weekly_points": weekly,
-                "lineups": baseline["lineups"][:delay] + projection["lineups"][delay:],
+                "lineups": opening["lineups"][:delay] + projection["lineups"][delay:],
                 "points": sum(weekly.values()),
             }
             if free is not None:
-                free = min(5, free + delay)
-        hits = transfer_hit(len(moves), free)
+                free = min(5, free - opening_transfers + delay)
+        hits = transfer_hit(purchase_count, free)
         gross = projection["points"] - baseline["points"]
         first_points = projection["weekly_points"][self.weeks[0]]
         first_hold = baseline["weekly_points"][self.weeks[0]]
@@ -573,8 +582,9 @@ class DecisionEngine:
         )
         return {
             "key": (",".join(f"{out}:{new}" for out, new in sorted(moves)) or "hold")
-            + (f"@{transfer_week}" if delay else ""),
-            "deferred_week": transfer_week if delay else None,
+            + (f"@{transfer_week}" if delay else "")
+            + (f"/{first_move['key']}" if first_move else ""),
+            "deferred_week": transfer_week if delay and not first_move else None,
             "moves": [
                 {
                     "out": out,
@@ -622,7 +632,7 @@ class DecisionEngine:
             "relative_risk_change": round(risk_change, 1),
             "hits": hits,
             "free_after_window": (
-                min(5, max(0, free - len(moves)) + len(self.weeks) - 1 - delay)
+                min(5, max(0, free - purchase_count) + len(self.weeks) - 1 - delay)
                 if free is not None
                 else None
             ),
@@ -636,7 +646,8 @@ class DecisionEngine:
             "confirmed": not unknown,
             "free_next": (
                 min(
-                    5, max(0, data["free_transfers"] - (0 if delay else len(moves))) + 1
+                    5,
+                    max(0, data["free_transfers"] - opening_transfers) + 1,
                 )
                 if data["free_transfers"] is not None
                 else None
@@ -835,6 +846,22 @@ class DecisionEngine:
                 key=self.timing_rank,
             )
         )
+        if best.get("deferred_week") and len(moves) == 2 and free > 0:
+            # A free move now can improve the opening XI while the second waits.
+            for ordered in (moves, moves[::-1]):
+                first = self.candidate(ordered[:1], baseline)
+                if first is None:
+                    continue
+                for week in self.weeks[1:]:
+                    split = self.candidate(
+                        ordered, baseline, transfer_week=week, first_move=first
+                    )
+                    if split["net_gain"] > 0 and self.timing_rank(
+                        split
+                    ) > self.timing_rank(best):
+                        split["moves"][0]["gameweek"] = self.weeks[0]
+                        split["moves"][1]["gameweek"] = week
+                        best = split
         return best, {
             "now_gain": now["net_gain"],
             "later_week": later["deferred_week"],
@@ -1071,14 +1098,12 @@ class DecisionEngine:
     def weekly_comparison(self, choice, baseline):
         """Use the original lineup until the transfer and charge its hit once."""
         comparison, cumulative = [], 0.0
-        projected = self.evaluate(choice["ids"], lineup=choice.get("lineup", {}))[
-            "weekly_points"
-        ]
         transfer_week = choice.get("deferred_week") or self.weeks[0]
         for line in choice["lineups"]:
             week = line["gameweek"]
             hold_points = baseline["weekly_points"][week]
-            points = hold_points if week < transfer_week else projected[week]
+            points = sum(self.projections[p][week] for p in line["xi"])
+            points += self.projections[line["captain"]][week]
             hit = choice["hits"] if week == transfer_week else 0
             gain = points - hold_points - (hit or 0)
             cumulative += gain

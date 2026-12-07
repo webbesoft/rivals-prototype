@@ -1,6 +1,6 @@
 <section class="app-panel planner-next mb-6" aria-labelledby="planner-next-heading">
   <header class="planner-next-heading">
-    <div><p class="rv-eyebrow">{% if active_plan %}Active plan{% elif outlook_route %}Your comparison{% else %}Suggested plan{% endif %} · No chip</p><h2 id="planner-next-heading" tabindex="-1" data-transfer-result>{% if option.deferred_week %}Roll now · Buy for GW{{ option.deferred_week }} {% endif %}{% if option.moves %}{% for move in option.moves %}<span>{{ move.out_name }} <span aria-label="to">→</span> {{ move.in_name }}</span>{% endfor %}{% else %}Hold your squad{% endif %}</h2></div>
+    <div><p class="rv-eyebrow">{% if active_plan %}Active plan{% elif outlook_route %}Your comparison{% else %}Suggested plan{% endif %} · No chip</p><h2 id="planner-next-heading" tabindex="-1" data-transfer-result>{% if option.deferred_week %}Roll now · Buy for GW{{ option.deferred_week }} {% endif %}{% if option.moves %}{% for move in option.moves %}<span>{% if move.gameweek %}GW{{ move.gameweek }} · {% endif %}{{ move.out_name }} <span aria-label="to">→</span> {{ move.in_name }}</span>{% endfor %}{% else %}Hold your squad{% endif %}</h2></div>
     <span class="planner-hit">{% if option.hits == None %}Hit unknown{% elif option.hits %}{{ option.hits }}-point hit{% else %}No hit{% endif %}</span>
   </header>
   <dl class="planner-next-metrics">

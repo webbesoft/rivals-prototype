@@ -24,6 +24,7 @@ from rivals.services.saved_window import (
     activate_record,
     covers_deadline,
     save_path,
+    scheduled_path,
     saved_squad_rows,
     selected_decision,
 )
@@ -754,18 +755,29 @@ def save_decision(request):
         )
         if not option:
             raise ValueError("Review your latest options before saving.")
-        with transaction.atomic():
-            record, _ = DecisionRecord.objects.get_or_create(
-                user=request.user,
-                fingerprint=digest([report["fingerprint"], option["key"]]),
-                defaults={
-                    "team": request.user.team,
-                    "season": report["season"],
-                    "gameweek": report["gameweek"],
-                    "snapshot": {"report": report, "chosen": option},
-                },
+        if any(m.get("gameweek") for m in option["moves"]):
+            save_path(
+                request.user,
+                report,
+                scheduled_path(report, option),
+                scheduled_path(report, report["baseline"]),
+                digest([report["fingerprint"], option["key"]]),
+                report["model"],
+                report["inputs"],
             )
-            activate_record(record)
+        else:
+            with transaction.atomic():
+                record, _ = DecisionRecord.objects.get_or_create(
+                    user=request.user,
+                    fingerprint=digest([report["fingerprint"], option["key"]]),
+                    defaults={
+                        "team": request.user.team,
+                        "season": report["season"],
+                        "gameweek": report["gameweek"],
+                        "snapshot": {"report": report, "chosen": option},
+                    },
+                )
+                activate_record(record)
         messages.success(
             request,
             "Plan saved and active.",

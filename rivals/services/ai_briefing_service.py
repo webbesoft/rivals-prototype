@@ -23,7 +23,11 @@ def evidence_for(report):
     best = report["best"]
     horizon = report["horizon"]
     if best["moves"]:
-        title = "; ".join(f'{m["out_name"]} → {m["in_name"]}' for m in best["moves"])
+        title = "; ".join(
+            (f'GW{m["gameweek"]} · ' if m.get("gameweek") else "")
+            + f'{m["out_name"]} → {m["in_name"]}'
+            for m in best["moves"]
+        )
         if best.get("deferred_week"):
             title = f'Roll now and buy for GW{best["deferred_week"]} · {title}'
         detail = (

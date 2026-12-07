@@ -114,6 +114,44 @@ def _lineups(rows):
     ]
 
 
+def scheduled_path(report, option):
+    """Freeze a dated recommendation in the weekly format used by the plan editor."""
+    inputs = report["inputs"]
+    squad = list(inputs["ids"])
+    bank = inputs["bank"]
+    free = inputs["free_transfers"]
+    names = {p["id"]: p["name"] for p in report["players"]}
+    rows = []
+    for line in option["lineups"]:
+        week = line["gameweek"]
+        moves = [m for m in option["moves"] if m["gameweek"] == week]
+        for move in moves:
+            squad[squad.index(move["out"])] = move["in"]
+            names[move["in"]] = move["in_name"]
+            if bank is not None:
+                sale = move["selling_price"]
+                bank = (
+                    None
+                    if sale is None
+                    else bank + round(10 * (sale - move["buy_price"]))
+                )
+        free = min(5, free - len(moves) + 1)
+        rows.append(
+            {
+                **line,
+                "ids": squad.copy(),
+                "moves": moves,
+                "chip": "",
+                "chip_name": "",
+                "hit": 0,
+                "free_next": free,
+                "bank": None if bank is None else bank / 10,
+                "captain_name": names[line["captain"]],
+            }
+        )
+    return {"rows": rows, "total": sum(row["points"] for row in rows), "hits": 0}
+
+
 @transaction.atomic
 def save_path(user, frame, route, baseline, fingerprint, model, inputs, *, resume=None):
     deadline = parse_datetime(frame["deadline"])

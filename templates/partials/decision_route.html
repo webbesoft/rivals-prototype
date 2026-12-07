@@ -1,6 +1,6 @@
 <article class="rv-plan-route {% if not option.moves %}rv-plan-hold{% endif %}">
   <p class="rv-eyebrow">{% if option.key == report.best.key %}Suggested for GW{{ report.gameweek }}–{{ report.end_gameweek }}{% elif option.key == report.short_term.key %}Best for GW{{ report.gameweek }}{% elif option.moves %}Change the squad{% else %}The baseline / Keep the squad{% endif %}</p>
-  <h3 class="font-bold">{% if option.deferred_week %}Roll now · Buy for GW{{ option.deferred_week }} {% endif %}{% if report.manual and option.key == report.manual.key %}Your route · {% endif %}{% if option.moves %}{% for move in option.moves %}{{ move.out_name }} → {{ move.in_name }}{% if not forloop.last %} + {% endif %}{% endfor %}{% else %}Hold / roll{% endif %}</h3>
+  <h3 class="font-bold">{% if option.deferred_week %}Roll now · Buy for GW{{ option.deferred_week }} {% endif %}{% if report.manual and option.key == report.manual.key %}Your route · {% endif %}{% if option.moves %}{% for move in option.moves %}{% if move.gameweek %}GW{{ move.gameweek }} · {% endif %}{{ move.out_name }} → {{ move.in_name }}{% if not forloop.last %} + {% endif %}{% endfor %}{% else %}Hold / roll{% endif %}</h3>
   {% if report.lineup_mode == 'planned' %}<p class="text-sm mt-2">GW{{ report.gameweek }} keeps your planned XI and captain. Each incoming player inherits the outgoing player's starting or bench place and armband.</p>{% endif %}
   {% include "partials/price_timing.html" %}
   {% include "partials/decision_fixtures.html" %}
@@ -23,7 +23,7 @@
   </details>
   {% for move in option.moves %}
   <details class="my-3 text-sm">
-    <summary class="cursor-pointer">{{ move.out_name }} vs {{ move.in_name }} · £{{ move.buy_price }}m · fixtures and outlook</summary>
+    <summary class="cursor-pointer">{% if move.gameweek %}GW{{ move.gameweek }} · {% endif %}{{ move.out_name }} vs {{ move.in_name }} · £{{ move.buy_price }}m · fixtures and outlook</summary>
     <p class="mt-2">Player points before captaincy and hits: GW{{ report.gameweek }} {{ move.out_name }} {{ move.out_next_points|floatformat:1 }} vs {{ move.in_name }} {{ move.in_next_points|floatformat:1 }}; GW{{ report.gameweek }}–{{ report.end_gameweek }} {{ move.out_points|floatformat:1 }} vs {{ move.in_points|floatformat:1 }}. Bench and captain changes determine the squad gain above.</p>
     {% if move.outlook %}<p class="mt-2"><strong>{{ move.outlook.label }}:</strong> {{ move.outlook.detail }}</p>{% endif %}
     <p class="mt-2"><strong>Keep {{ move.out_name }}:</strong> {% for fixture in move.out_schedule %}GW{{ fixture.gameweek }}: {{ fixture.opponents|join:", "|default:"Blank" }} ({{ fixture.points }} est. pts){% if not forloop.last %} · {% endif %}{% endfor %}</p>
