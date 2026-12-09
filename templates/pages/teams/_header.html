@@ -35,7 +35,7 @@
         <!-- Action Controls -->
         <div class="flex flex-wrap items-center gap-2 shrink-0">
           {% if user.team_id == team.id %}
-          <a href="{% url 'rivals:teams.show' team.id %}#squad-briefing" class="px-4 py-2 bg-pitch text-white text-xs font-bold uppercase">Projected lineup</a>
+          <a href="{% url 'rivals:teams.show' team.id %}?view=next" class="px-4 py-2 bg-pitch text-white text-xs font-bold uppercase">Next GW XI</a>
           {% elif user.team %}
           <a
             href="{% url 'rivals:teams.compare' team.id %}"

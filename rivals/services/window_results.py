@@ -196,9 +196,13 @@ def compute_window(user_id, guard):
                 and player["pos"] == frame["players"][str(a)]["pos"]
                 for a, b in moves
             ):
-                paths = solver.search({"week": week, "fixed_moves": moves})
-                if paths:
-                    result["saved"] = solver.describe(paths[0], baseline)
+                if active.snapshot.get("picked_gameweek") == frame["weeks"][0]:
+                    saved = solver.replay(saved_squad_rows(active))
+                else:
+                    paths = solver.search({"week": week, "fixed_moves": moves})
+                    saved = paths[0] if paths else None
+                if saved:
+                    result["saved"] = solver.describe(saved, baseline)
     # Recheck the live input identity after searching outside the write transaction.
     latest = (
         User.objects.select_related("team")

@@ -19,7 +19,6 @@ from rivals.services.score_summary_service import ScoreSummaryService
 from rivals.services.squad_history_service import SquadHistoryService
 from rivals.services.team_analysis_service import TeamAnalysisService
 from rivals.services.team_sync_service import TeamSyncService
-from rivals.services.window_results import window_overview
 
 
 @login_required
@@ -37,7 +36,8 @@ def team_score(request, team_id):
 
 
 @login_required
-def team_show(request, team_id=None, section="squad"):
+@never_cache
+def team_show(request, team_id=None, section="squad", *, next_pitch=None):
     if team_id is None:
         if request.user.team_id:
             return redirect("rivals:teams.show", team_id=request.user.team_id)
@@ -54,17 +54,33 @@ def team_show(request, team_id=None, section="squad"):
     ]
     section_context = {}
     if section == "squad":
+        history = SquadHistoryService(team)
         if request.user.team_id == team.pk:
-            section_context["window_summary"] = window_overview(
-                request.user, squad=True
+            context = history.context
+            view = request.GET.get("view")
+            if request.GET.get("season") or request.GET.get("gameweek"):
+                view = "points"
+            if view not in {"points", "next"}:
+                live = context["scoring_gameweek"] and not context["finished"]
+                view = "next" if context["decision_gameweek"] and not live else "points"
+            section_context["squad_view"] = view
+            if next_pitch is not None:
+                section_context.update(next_pitch, pitch_loaded=True, squad_view="next")
+        if section_context.get("squad_view") != "next":
+            try:
+                section_context["squad_selection"] = history.selection(
+                    request.GET.get("season"),
+                    request.GET.get("gameweek"),
+                )
+            except ValueError as error:
+                return HttpResponseBadRequest(str(error))
+            selection = section_context["squad_selection"]
+            section_context["show_latest_score"] = (
+                not (request.GET.get("season") or request.GET.get("gameweek"))
+                or (selection["season"], selection["gameweek"]) == (
+                    history.context["season"], history.context["scoring_gameweek"]
+                )
             )
-        try:
-            section_context["squad_selection"] = SquadHistoryService(team).selection(
-                request.GET.get("season"),
-                request.GET.get("gameweek"),
-            )
-        except ValueError as error:
-            return HttpResponseBadRequest(str(error))
     elif section == "performance":
         gw_qs = team.gameweek_data
         if team.current_season:

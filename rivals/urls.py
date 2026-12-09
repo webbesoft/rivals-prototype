@@ -5,6 +5,7 @@ from . import views
 from .views import (
     ai_views,
     dashboard_views,
+    squad_lineup_views,
     decision_views,
     window_views,
     minileague_views,
@@ -46,6 +47,7 @@ urlpatterns = [
         {"template_name": "partials/decision_preview.html"},
         name="decisions.preview",
     ),
+    path("my-squad/next-xi/", squad_lineup_views.next_xi, name="teams.next_xi"),
     path("decisions/lineup/", decision_views.update_lineup, name="decisions.lineup"),
     path("decisions/rivals/", decision_views.rival_search, name="decisions.rivals"),
     path("decisions/save/", decision_views.save_decision, name="decisions.save"),

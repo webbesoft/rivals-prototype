@@ -8,8 +8,9 @@
     {% if report.horizon > 1 %}<div><dt>GW{{ report.gameweek }}–{{ report.end_gameweek }} gain</dt><dd class="{% if option.net_gain > 0 %}planner-gain-positive{% endif %}">{% if option.net_gain > 0 %}+{% endif %}{{ option.net_gain|floatformat:1|default:"—" }} <small>pts</small></dd></div>{% endif %}
     <div class="planner-next-captain"><dt>Captain for this plan</dt><dd><span class="planner-captain-icon" aria-hidden="true">C</span>{{ plan_captain|default:"Undecided" }}</dd></div>
   </dl>
-  <div class="planner-next-footer"><span>Estimated gain versus holding, after hits</span>
-    {% if active_plan %}<a class="app-primary-button" href="{% url 'rivals:decisions.workspace' %}?editor=1&amp;plan={{ active_plan.pk }}">Edit plan</a>
+  <p class="window-meta">Estimated gain versus holding, after hits</p>
+  <div class="planner-next-footer squad-plan-actions">
+    {% if active_plan %}{% include "partials/edit_squad_link.html" %}<a class="app-primary-button" href="{% url 'rivals:decisions.workspace' %}?editor=1&amp;plan={{ active_plan.pk }}">Edit plan</a>
     {% else %}<form method="POST" action="{% url 'rivals:decisions.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ option.save_token }}"><button class="app-primary-button" type="submit">Use this plan</button></form>{% endif %}
   </div>
   {% if option.key == report.best.key %}

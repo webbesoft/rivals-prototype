@@ -74,7 +74,7 @@ def test_team_sections_have_separate_content_and_navigation(
     else:
         projection.assert_not_called()
     if section == "show":
-        assert html.index("squad-history-panel") < html.index('id="squad-briefing"')
+        assert html.index('aria-label="My squad"') < html.index("squad-history-panel")
 
 
 @pytest.mark.django_db

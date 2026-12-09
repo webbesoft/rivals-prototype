@@ -1,0 +1,6 @@
+{% if lineup_saved %}<p role="status" class="app-notice">Lineup saved to RivalSpy.</p>{% endif %}
+{% if pitch_error %}<p role="status" class="app-notice">{{ pitch_error }}</p>{% endif %}
+{% if route_warning %}<p role="status" class="app-notice">{{ route_warning }}</p>{% endif %}
+{% if lineup_error and not lineup_form %}<p role="alert" class="app-notice">{{ lineup_error }}</p>{% endif %}
+{% if planner_weeks %}{% include "partials/planner_pitch.html" %}{% endif %}
+<a class="app-secondary-button" href="{% url 'rivals:decisions' %}{% if active_plan.snapshot.window %}?ahead=1&amp;plan={{ active_plan.pk }}#window-editor{% endif %}">{% if route_warning or lineup_error %}Review transfers{% else %}Transfer planner{% endif %}</a>

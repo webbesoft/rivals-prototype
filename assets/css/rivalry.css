@@ -1479,3 +1479,31 @@
 }
 
 .transfer-settings:has([name="target_league"] option:checked[value=""]) [data-rival-field] { display: none; }
+
+.squad-heading { margin-bottom: 1rem; }
+.squad-heading h1 { margin: 0 0 .75rem; }
+.squad-views { display: flex; gap: .375rem; border-bottom: 1px solid var(--rule); }
+.squad-views a { padding: .75rem 1rem; color: var(--soft-ink); font-weight: 600; }
+.squad-views a[aria-current] { color: var(--ink); box-shadow: inset 0 -3px var(--ink); }
+.squad-next-panel { display: block; margin-top: 0; }
+.squad-next-summary { display: flex; align-items: baseline; justify-content: space-between; gap: .5rem 1rem; flex-wrap: wrap; }
+.squad-next-summary h2 { font-size: 1.25rem; font-weight: 700; }
+.squad-next-summary p, .squad-plan-source { font-size: .875rem; }
+.squad-plan-source { margin-top: .5rem; }
+
+.squad-next-summary small { font-size: .875rem; color: var(--soft-ink); }
+.squad-next-panel .planner-lineup-editor { margin-top: .5rem; padding: 0; }
+.squad-pick-hint { font-size: .875rem; color: var(--soft-ink); }
+.squad-plan-actions { justify-content: flex-start; flex-wrap: wrap; gap: .5rem; }
+@media (max-width: 640px) {
+  .squad-next-panel .planner-editor-footer:has(.is-unsaved) {
+    position: sticky;
+    bottom: 0;
+    z-index: 4;
+    gap: .5rem;
+    padding: .625rem .5rem max(.625rem, env(safe-area-inset-bottom));
+    background: var(--surface);
+    border-top: 1px solid var(--rule);
+  }
+  .squad-next-panel .planner-editor-footer p { flex-basis: 100%; }
+}

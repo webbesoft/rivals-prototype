@@ -152,7 +152,7 @@ test('pitch substitutions update submitted starters and armbands, then undo rest
   assert.equal(page.points.textContent, '—');
   assert.equal(page.comparison.hidden, true);
   assert.equal(page.bench.children[0].dataset.position, '1');
-  assert.equal(page.state.textContent, 'Unsaved changes');
+  assert.match(page.state.textContent, /Unsaved changes.*captain/);
 
   page.choose(9);
   page.click('captain');
@@ -200,6 +200,7 @@ test('a save locks the pitch until completion and preserves the lineup for a ret
   assert.equal(page.buttons[8]['aria-pressed'], 'true');
   page.choose(12);
   assert.deepEqual(page.inputs('vice'), [12]);
+  assert.match(page.state.textContent, /vice-captain/);
   const draft = page.inputs('starters');
   page.buttons[0].disabled = true;
   assert.ok(!page.form.fire('submit').prevented);
@@ -265,4 +266,13 @@ test('incomplete squads stay uneditable and server validation errors receive foc
   page.form.fire('htmx:onLoadError');
   assert.equal(page.form['aria-busy'], 'false');
   assert.equal(page.error.hidden, false);
+});
+
+test('an ordinary substitution keeps both armbands and shows the unsaved state', () => {
+  const page = pitchEditor();
+  page.choose(10);
+  page.choose(12);
+  assert.equal(page.state.textContent, 'Unsaved changes');
+  assert.deepEqual(page.inputs('captain'), [8]);
+  assert.deepEqual(page.inputs('vice'), [9]);
 });

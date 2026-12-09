@@ -423,10 +423,6 @@ def test_worker_publication_pin_save_and_stale_inputs(
                 assert not response.context["pending"]
             for page, heading in (
                 (reverse("rivals:dashboard"), "Transfer outlook"),
-                (
-                    reverse("rivals:teams.show", args=[manager.team_id]),
-                    "Projected lineup",
-                ),
                 (reverse("rivals:decisions.overview"), "Transfer outlook"),
             ):
                 response = client.get(page)
@@ -785,10 +781,12 @@ def test_gameweek_outlook_follows_saved_free_hit_path(
             reverse("rivals:decisions.window.save"), {"choice": token}
         )
         assert response.url == reverse("rivals:decisions")
-        squad = client.get(reverse("rivals:teams.show", args=[manager.team_id]))
-        assert squad.context["window_summary"]["first"] == route["rows"][0]
-        assert "Free Hit · Saved plan" in squad.content.decode()
-        assert b"?lineup=1#decision-workspace" in squad.content
+        squad = client.get(reverse("rivals:teams.next_xi"))
+        assert squad.context["active_week"] == route["rows"][0]
+        assert (
+            b"Play Free Hit" in squad.content
+            and squad.content.count(b"data-lineup-select") == 15
+        )
         linked = client.get(reverse("rivals:decisions"), {"lineup": "1"})
         assert linked.context["route_weeks"][0]["chip_name"] == "Free Hit"
         preview = client.get(reverse("rivals:decisions.preview"))
@@ -798,7 +796,8 @@ def test_gameweek_outlook_follows_saved_free_hit_path(
         assert "GW11 · Free Hit".encode() in path_pitch
         assert "GW12 · Bench Boost".encode() in path_pitch
         assert b"data-lineup-pitch-editor" not in path_pitch
-        assert b"data-lineup-pitch-editor" in hold_pitch
+        assert b"data-lineup-pitch-editor" not in hold_pitch
+        assert b"Edit GW11 XI" in path_pitch
         weeks = preview.context["route_weeks"]
         assert len(weeks) == len(rows)
         for week, row in zip(weeks, route["rows"], strict=True):
@@ -1723,3 +1722,29 @@ def test_worker_carries_legacy_window_into_next_deadline(
     assert DecisionRecord.objects.filter(snapshot__window__isnull=False).count() == 1
     assert record.snapshot["report"]["weeks"] == list(range(10, 17))
     assert record.snapshot["locked_rows"] == route["rows"][:1]
+
+
+@pytest.mark.parametrize("chip", ["", BOOST, FREE_HIT])
+def test_replay_keeps_the_managers_opening_xi_and_captains(chip):
+    f = frame((17, 18))
+    solver = WindowPlanner(f)
+    ids = [16 if pid == 8 else pid for pid in f["ids"]]
+    moves = [] if chip == FREE_HIT else [{"out": 8, "in": 16}]
+    xi = [2, 3, 4, 5, 16, 9, 10, 11, 13, 14, 15]
+    row = dict(
+        gameweek=17,
+        chip=chip,
+        moves=moves,
+        ids=ids,
+        xi=xi,
+        captain=16,
+        vice=2,
+        selection="planned",
+    )
+    path = solver.replay([row], extend_window=False)
+    result = solver.describe(path, path)["rows"][0]
+    assert result["xi"] == xi
+    assert (result["captain"], result["vice"]) == (16, 2)
+    scoring = ids if chip == BOOST else xi
+    assert result["points"] == sum(solver.scores[0][pid] for pid in [*scoring, 16])
+    assert solver.replay([{**row, "vice": 16}]) is None

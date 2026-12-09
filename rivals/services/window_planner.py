@@ -7,7 +7,7 @@ from itertools import combinations, product
 from math import prod, comb, sqrt
 
 from .decision_engine import FORMATIONS, SQUAD_SHAPE, digest, transfer_hit
-from .planned_lineup import replace_lineup
+from .planned_lineup import replace_lineup, validate_lineup
 
 BOOST = "bboost"
 FREE_HIT = "freehit"
@@ -88,6 +88,7 @@ class Week:
     bank: int
     ft: int
     chip_gain: float
+    picked_vice: int | None = None
 
 
 @dataclass(frozen=True)
@@ -527,8 +528,10 @@ class WindowPlanner:
             if state is None:
                 continue
             xi, cap, normal, bench = self.line(state.squad, i)
-            if i == 0 and self.frame["lineup"]:
+            line = saved_lineup if pin.get("chip") != FREE_HIT else None
+            if not line and i == 0 and self.frame["lineup"]:
                 line = replace_lineup(self.frame["lineup"], moves)
+            if line:
                 xi, cap = tuple(line["xi"]), line["captain"]
                 normal = sum(self.scores[i][p] for p in (*xi, cap))
                 bench = sum(self.scores[i][p] for p in state.squad if p not in xi)
@@ -545,8 +548,8 @@ class WindowPlanner:
                     if ids is None:
                         continue
                     if saved_lineup:
-                        starters, captain = saved_lineup
-                        starters = tuple(starters)
+                        starters = tuple(saved_lineup["xi"])
+                        captain = saved_lineup["captain"]
                         points = (
                             sum(self.scores[i][p] for p in starters)
                             + self.scores[i][captain]
@@ -565,6 +568,11 @@ class WindowPlanner:
                     state.bank,
                     ft,
                     points - normal,
+                    (
+                        saved_lineup["vice"]
+                        if saved_lineup and saved_lineup.get("selection") == "planned"
+                        else None
+                    ),
                 )
                 yield replace(
                     state,
@@ -772,11 +780,24 @@ class WindowPlanner:
             if r["chip"] == FREE_HIT:
                 temporary = tuple(sorted(r["ids"]))
                 if "xi" in r or "captain" in r:
-                    saved_lineup = (r.get("xi"), r.get("captain"))
+                    saved_lineup = r
                 try:
-                    self.validate_free_hit(path, temporary, saved_lineup)
+                    self.validate_free_hit(
+                        path,
+                        temporary,
+                        (r.get("xi"), r.get("captain")) if saved_lineup else None,
+                    )
                 except ValueError:
                     return None
+            if r.get("selection") == "planned":
+                squad = temporary or (
+                    (set(path.squad) - {a for a, _ in moves}) | {b for _, b in moves}
+                )
+                try:
+                    validate_lineup(r, squad, self.players, position_key="pos")
+                except ValueError:
+                    return None
+                saved_lineup = r
             path = next(
                 self.extend(
                     path,
@@ -818,6 +839,11 @@ class WindowPlanner:
                     "xi": list(r.xi),
                     "captain": r.captain,
                     "captain_name": self.players[r.captain]["name"],
+                    **(
+                        {"vice": r.picked_vice, "selection": "planned"}
+                        if r.picked_vice
+                        else {}
+                    ),
                     "points": r.points - r.hit,
                     "gain": r.points - r.hit - base.points + base.hit,
                     "hit": r.hit,

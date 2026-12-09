@@ -31,18 +31,17 @@ def test_document_compression_negotiates_with_browser(client, accept_encoding):
         assert response.content == original
 
 
-def test_squad_shows_a_compact_outlook_and_loads_the_lineup_automatically():
+def test_next_squad_loads_only_its_pitch_automatically():
     html = render_to_string(
         "pages/teams/squad.html",
         {
+            "squad_view": "next",
             "user": SimpleNamespace(team_id=1),
             "team": SimpleNamespace(id=1),
         },
     )
-    assert 'aria-label="Loading squad lineup"' in html
-    assert "Projected lineup" in html and 'hx-trigger="load"' in html
-    assert "skeleton--outlook" not in html and "outlook-slot" not in html
-    assert "View six-week plan" in html and "Compare paths" not in html
+    assert "Loading your next XI" in html and 'hx-trigger="load"' in html
+    assert "squad-history-panel" not in html and "Compare paths" not in html
 
 
 def test_planner_cold_start_waits_for_the_worker():

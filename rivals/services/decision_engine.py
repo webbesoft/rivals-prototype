@@ -476,7 +476,15 @@ class DecisionEngine:
         self._evaluations[key] = result
         return result
 
-    def candidate(self, moves, baseline, *, transfer_week=None, first_move=None):
+    def candidate(
+        self,
+        moves,
+        baseline,
+        *,
+        transfer_week=None,
+        first_move=None,
+        opening_lineup=None,
+    ):
         if transfer_week is not None and transfer_week not in self.weeks:
             return None
         delay = self.weeks.index(transfer_week) if transfer_week else 0
@@ -513,6 +521,15 @@ class DecisionEngine:
         lineup = (
             replace_lineup(self.planned_lineup, moves) if self.planned_lineup else {}
         )
+        if opening_lineup is not None:
+            try:
+                validate_lineup(
+                    opening_lineup, self.ids if delay else ids, self.players
+                )
+            except ValueError:
+                return None
+            if not delay:
+                lineup = opening_lineup
         projection: SquadEvaluation = self.evaluate(ids, lineup=lineup)
         free = data["free_transfers"]
         purchase_count = len(moves)
@@ -525,6 +542,8 @@ class DecisionEngine:
                 if first_move
                 else baseline
             )
+            if opening_lineup is not None:
+                opening = self.evaluate(self.ids, lineup=opening_lineup)
             weekly = {
                 w: (opening if w < transfer_week else projection)["weekly_points"][w]
                 for w in self.weeks

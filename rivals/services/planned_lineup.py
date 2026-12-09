@@ -3,7 +3,7 @@
 from collections import Counter
 
 
-def validate_lineup(lineup, squad, players):
+def validate_lineup(lineup, squad, players, *, position_key="element_type"):
     if not lineup:
         return
     if not isinstance(lineup, dict):
@@ -24,7 +24,7 @@ def validate_lineup(lineup, squad, players):
         or not set(xi).issubset(squad)
     ):
         raise ValueError("Choose 11 different starters from your current squad.")
-    counts = Counter(players[pid]["element_type"] for pid in xi)
+    counts = Counter(players[pid][position_key] for pid in xi)
     for position, label, minimum, maximum in (
         (1, "goalkeeper", 1, 1),
         (2, "defender", 3, 5),

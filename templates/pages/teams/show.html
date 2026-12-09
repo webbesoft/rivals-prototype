@@ -15,11 +15,21 @@
     </div>
     {% endif %}
 
-    {% include "partials/score_panel.html" with score_team=team %}
-
+    {% if squad_view %}
+    <header class="squad-heading">
+      <h1 class="app-page-title">{{ team.team_name }}</h1>
+      <nav class="squad-views" aria-label="My squad">
+        <a href="{% url 'rivals:teams.show' team.pk %}?view=next" {% if squad_view == "next" %}aria-current="page"{% endif %}>Next GW</a>
+        <a href="{% url 'rivals:teams.show' team.pk %}?view=points" {% if squad_view == "points" %}aria-current="page"{% endif %}>Points</a>
+      </nav>
+    </header>
+    {% include team_section_template %}
     {% include "partials/refresh_status.html" %}
-
+    {% else %}
+    {% include "partials/score_panel.html" with score_team=team %}
+    {% include "partials/refresh_status.html" %}
     {% include "pages/teams/_header.html" %}
+    {% endif %}
 
     <nav aria-label="Team navigation" class="flex flex-wrap gap-2 mb-6">
       {% for section in team_sections %}
@@ -28,8 +38,16 @@
       {% endfor %}
     </nav>
 
+    {% if not squad_view %}
     <h2 class="app-section-title text-lg font-black text-text-main mb-4">{{ team_section_title }}</h2>
     {% include team_section_template %}
+    {% else %}
+    <form action="{% url 'rivals:teams.sync' team.id %}" method="post">{% csrf_token %}
+      <button class="app-secondary-button" type="submit">Refresh team</button>
+      {% if team.last_synced_at %}<span class="window-meta">Last updated {{ team.last_synced_at|timesince }} ago</span>{% endif %}
+    </form>
+    {% endif %}
   </div>
   <script src="{% static 'js/team-panels.js' %}"></script>
+  {% if squad_view == "next" %}<script src="{% static 'js/planned-lineup.js' %}?v=4"></script>{% endif %}
 </c-layouts.base>

@@ -76,6 +76,8 @@ def saved_squad_rows(record):
                 "points": lineup["points"] - hit if hit is not None else None,
                 "gross_points": lineup["points"],
                 "chip_name": "",
+                "chip": "",
+                "moves": chosen.get("moves", []) if week == move_week else [],
             }
         )
     return rows
@@ -109,7 +111,20 @@ def activate_record(record, gameweek=None):
 
 def _lineups(rows):
     return [
-        {k: w[k] for k in ("gameweek", "xi", "captain", "ids", "chip", "hit")}
+        {
+            k: w[k]
+            for k in (
+                "gameweek",
+                "xi",
+                "captain",
+                "vice",
+                "selection",
+                "ids",
+                "chip",
+                "hit",
+            )
+            if k in w
+        }
         for w in rows
     ]
 
@@ -249,3 +264,38 @@ def save_path(user, frame, route, baseline, fingerprint, model, inputs, *, resum
     record.save()
     activate_record(record, start)
     return record
+
+
+def revise_window_xi(engine, record, squad, lineup):
+    """Replay the saved moves and chips, changing only the next deadline's XI."""
+    from .window_planner import WindowPlanner, freeze_window
+
+    frame = freeze_window(engine)
+    solver = WindowPlanner(frame)
+    start = frame["weeks"][0]
+    rows = [r for r in record.snapshot["window"]["rows"] if r["gameweek"] >= start]
+    if not rows or rows[0]["gameweek"] != start:
+        raise ValueError("The deadline has changed. Reload your squad.")
+    rows[0] = {**rows[0], **lineup, "selection": "planned"}
+    path = solver.replay(rows, extend_window=False)
+    if not path or set(path.rows[0].squad) != set(squad):
+        raise ValueError(
+            "Your saved transfers no longer fit. Review transfers before editing your XI."
+        )
+
+    baseline_rows = record.snapshot["report"]["baseline"]["lineups"]
+    baseline_rows = [
+        {**row, "moves": []}
+        for row in baseline_rows
+        if start <= row["gameweek"] <= rows[-1]["gameweek"]
+    ]
+    baseline = solver.replay(baseline_rows, extend_window=False)
+    if baseline is None or len(baseline.rows) != len(path.rows):
+        best_hold = solver.search(hold=True)[0]
+        hold_rows = solver.describe(best_hold, best_hold)["rows"][: len(path.rows)]
+        baseline = solver.replay(hold_rows, extend_window=False)
+        if baseline is None:
+            raise ValueError(
+                "The hold forecast changed. Review transfers before editing your XI."
+            )
+    return (frame, solver.describe(path, baseline), solver.describe(baseline, baseline))

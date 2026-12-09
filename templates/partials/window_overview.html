@@ -19,7 +19,7 @@
       <p class="plan-overview-note" role="status">{% if window_summary.rejected %}Your saved plan no longer fits the current squad, chips or budget.{% elif window_summary.saved %}Your active plan includes a saved lineup.{% else %}Waiting for the next forecast.{% endif %}</p>
     {% endif %}
   </div>
-  <a class="plan-overview-link" href="{% url 'rivals:decisions' %}{% if window_summary.saved %}?lineup=1#decision-workspace{% else %}?ahead=1#window-planner{% endif %}">
-    {% if window_summary.saved %}View active plan{% else %}View six-week plan{% endif %} <span aria-hidden="true">→</span>
+  <a class="plan-overview-link" href="{% if surface == 'squad' and user.team_id %}{% url 'rivals:teams.show' user.team_id %}?view=next{% else %}{% url 'rivals:decisions' %}?ahead=1#window-planner{% endif %}">
+    {% if surface == 'squad' %}View next XI{% else %}View transfer plan{% endif %} <span aria-hidden="true">→</span>
   </a>
 </section>

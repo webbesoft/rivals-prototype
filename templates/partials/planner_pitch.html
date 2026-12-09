@@ -1,17 +1,26 @@
 <section class="app-panel planner-panel border border-gray-200 bg-white p-5 mb-6" aria-labelledby="{{ namespace }}planner-pitch-heading">
+  {% if not squad_pitch %}
   <div class="planner-section-heading"><h2 id="{{ namespace }}planner-pitch-heading">Your gameweek outlook</h2><span>Captaincy included · {% if window_pitch %}With your saved path{% if outlook_at_save_time %} · At save time{% endif %}{% elif route_pitch %}With your route{% else %}Holding your squad{% endif %}</span></div>
-  {% if route_pitch and not window_pitch %}<p class="text-sm">Lineup edits apply to both outlooks. Each transfer uses the outgoing player’s place.</p>{% endif %}
+  {% endif %}
+  {% if route_pitch and not window_pitch and not saved_outlook %}<p class="text-sm">Lineup edits apply to both outlooks. Each transfer uses the outgoing player’s place.</p>{% endif %}
   {% if report.lineup_warning and not window_pitch %}<p class="app-notice app-notice-warning" role="status">{{ report.lineup_warning }}</p>{% endif %}
   <div class="planner-week-switcher" role="group" aria-label="Choose a forecast gameweek">
     {% for week in planner_weeks %}
-    <input class="planner-week-toggle" type="radio" name="{{ namespace }}planner-gameweek" id="{{ namespace }}planner-gw-{{ week.gameweek }}" {% if forloop.first %}checked{% endif %}>
-    <label class="planner-week-label" for="{{ namespace }}planner-gw-{{ week.gameweek }}">GW{{ week.gameweek }}{% if week.chip_name %} · {{ week.chip_name }}{% endif %}</label>
-    <div class="planner-week-panel" role="group" aria-label="Gameweek {{ week.gameweek }} forecast" {% if forloop.first and lineup_form %}data-lineup-pitch-editor{% endif %}>
-      {% if window_pitch and free_hit_token and week.chip_name == "Free Hit" %}
+    {% if not squad_pitch %}<input class="planner-week-toggle" type="radio" name="{{ namespace }}planner-gameweek" id="{{ namespace }}planner-gw-{{ week.gameweek }}" {% if forloop.first %}checked{% endif %}>
+    <label class="planner-week-label" for="{{ namespace }}planner-gw-{{ week.gameweek }}">GW{{ week.gameweek }}{% if week.chip_name %} · {{ week.chip_name }}{% endif %}</label>{% endif %}
+    <div class="planner-week-panel{% if squad_pitch %} squad-next-panel{% endif %}" role="group" aria-label="Gameweek {{ week.gameweek }} forecast" {% if forloop.first and lineup_form %}data-lineup-pitch-editor{% endif %}>
+      {% if not squad_pitch and window_pitch and free_hit_token and week.chip_name == "Free Hit" %}
         <form method="post" action="{% url 'rivals:decisions.window.free_hit' week.gameweek %}">{% csrf_token %}
           <input type="hidden" name="choice" value="{{ free_hit_token }}"><button class="app-secondary-button">Edit GW{{ week.gameweek }} Free Hit</button>
         </form>
       {% endif %}
+      {% if squad_pitch %}
+      <div class="squad-next-summary"><h2 id="{{ namespace }}planner-pitch-heading"><span data-lineup-title>GW{{ week.gameweek }} XI</span> <small data-lineup-formation>{{ week.formation }}</small></h2>
+        <p><strong data-lineup-points>{{ week.points|floatformat:1 }}</strong> <span data-lineup-points-note>projected points before hits</span></p>
+      </div>
+      <p class="window-meta">Deadline {{ decision_deadline|date:"D j M H:i T" }}</p>
+      {% if active_plan %}<p class="squad-plan-source">Saved plan · {% include "partials/window_action.html" with first=active_week only %}{% if outlook_at_save_time %} · At save time{% endif %}</p>{% endif %}
+      {% else %}
       <div class="planner-scorecard" role="group" aria-label="Gameweek {{ week.gameweek }} projected points comparison">
         <div class="planner-score planner-score--yours">
           <p>{% if week.chip_name %}{{ week.chip_name }} squad{% else %}Your XI{% endif %} <span>GW{{ week.gameweek }}</span></p>
@@ -32,7 +41,8 @@
           {% endif %}
         </div>
       </div>
-      <div class="lineup-summary planner-formation-heading"><h3 class="lineup-formation"><span class="planner-xi-label" data-lineup-title>{% if window_pitch %}Saved path XI{% elif week.selection == 'planned' %}Your planned XI{% else %}Optimised XI{% endif %}</span> <span data-lineup-formation>{{ week.formation }}</span></h3>{% if forloop.first and lineup_form %}<span>Tap a player to edit</span>{% endif %}</div>
+      {% endif %}
+      {% if not squad_pitch %}<div class="lineup-summary planner-formation-heading"><h3 class="lineup-formation"><span class="planner-xi-label" data-lineup-title>{% if window_pitch %}Saved path XI{% elif week.selection == 'planned' %}Your planned XI{% else %}Optimised XI{% endif %}</span> <span data-lineup-formation>{{ week.formation }}</span></h3>{% if forloop.first and lineup_form %}<span>Tap a player to edit</span>{% endif %}</div>{% endif %}
       {% if forloop.first and lineup_form %}{% include "partials/planned_lineup_form.html" %}{% endif %}
       <div class="lineup-board">
         <div class="lineup-loading" aria-hidden="true"><span class="lineup-spinner"></span><span>Updating forecast…</span></div>
@@ -49,11 +59,11 @@
           <div class="lineup-row" data-lineup-bench>{% for player in week.bench %}{% if forloop.parentloop.first and lineup_form %}{% include "partials/planner_player.html" with on_bench=True editable=True %}{% else %}{% include "partials/planner_player.html" with on_bench=True %}{% endif %}{% endfor %}</div>
         </div>
       </div>
-      {% if forloop.first and lineup_form %}<div class="planner-editor-footer"><p><strong data-lineup-save-state>{% if report.lineup_mode == 'planned' %}Saved lineup{% else %}Optimised lineup{% endif %}</strong></p><div><button type="button" data-lineup-undo hidden>Undo changes</button><button id="{{ namespace }}lineup-save" form="{{ namespace }}planned-lineup-form" class="app-primary-button" type="submit" data-lineup-save>Save lineup</button></div></div>{% endif %}
+      {% if forloop.first and lineup_form %}<div class="planner-editor-footer"><p><strong data-lineup-save-state>{% if active_plan and squad_pitch or report.lineup_mode == 'planned' %}Saved lineup{% else %}Optimised lineup{% endif %}</strong></p><div><button type="button" data-lineup-undo hidden>Undo changes</button><button id="{{ namespace }}lineup-save" form="{{ namespace }}planned-lineup-form" class="app-primary-button" type="submit" data-lineup-save>Save lineup</button></div></div>{% endif %}
     </div>
     {% endfor %}
   </div>
-  <details class="planner-schedule-details planner-forecast-notes">
+  {% if not squad_pitch %}<details class="planner-schedule-details planner-forecast-notes">
     <summary>About these forecasts</summary>
     {% if window_pitch %}
     <p>Squad totals come from the selected path. Player estimates use the available forecast for that gameweek. Free Hit replaces the squad for one gameweek. Bench Boost counts all 15 players.</p>
@@ -76,4 +86,4 @@
       {% endfor %}
     </div>
   </details>
-{% endif %}</section>
+{% endif %}{% endif %}</section>

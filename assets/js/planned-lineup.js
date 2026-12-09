@@ -146,14 +146,14 @@
       title.textContent = 'Your draft XI';
     }
 
-    function markChanged(message) {
+    function markChanged(message, roleChange = '') {
       dirty = true;
       form.elements.mode.value = 'planned';
       invalidateForecast();
-      saveState.textContent = 'Unsaved changes';
+      saveState.textContent = roleChange ? `Unsaved changes · ${roleChange}` : 'Unsaved changes';
       saveState.classList.add('is-unsaved');
       error.hidden = true;
-      feedback.textContent = message;
+      feedback.textContent = roleChange ? `${message} ${roleChange}.` : message;
       render();
     }
 
@@ -173,7 +173,8 @@
       if (captain === outgoing.id) captain = incoming.id;
       if (vice === outgoing.id) vice = incoming.id;
       selected = null;
-      markChanged(`${incoming.name} on for ${outgoing.name}. Save your lineup to update the transfer advice.`);
+      const role = captain === incoming.id ? 'captain' : vice === incoming.id ? 'vice-captain' : '';
+      markChanged(`${incoming.name} on for ${outgoing.name}.`, role ? `${incoming.name} is now ${role}` : '');
       incoming.node.querySelector('button').focus({ preventScroll: true });
     }
 

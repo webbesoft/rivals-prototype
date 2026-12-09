@@ -232,7 +232,8 @@ def window_context(request):
     else:
         for route in base.result["paths"]:
             add(base, route)
-    active = edit_plan or selected_decision(user, frame["season"], frame["weeks"][0])
+    selected = selected_decision(user, frame["season"], frame["weeks"][0])
+    active = edit_plan or selected
     warning = ""
     if active:
         saved, current, warning = saved_route(base, active)
@@ -252,6 +253,8 @@ def window_context(request):
                 routes[-1]["free_hit_token"] = saved_free_hit_token(
                     base, active, saved, current
                 )
+        if saved and selected and active.pk == selected.pk:
+            routes[-1]["active_week"] = frame["weeks"][0]
         if edit_plan and saved:
             if current and not stale:
                 routes[-1]["free_hit_token"] = window_choice_token(
@@ -399,6 +402,9 @@ def free_hit_draft(data, frame, route, baseline, week, clubs):
     if form.is_valid():
         edited = rows.copy()
         edited[i] = {**rows[i], **form.cleaned_data["selection"]}
+        if edited[i].get("vice") not in set(edited[i]["xi"]) - {edited[i]["captain"]}:
+            edited[i].pop("vice", None)
+            edited[i].pop("selection", None)
         path = solver.replay(edited)
         if path is None:
             raise ValueError("Review the updated path before editing its Free Hit.")

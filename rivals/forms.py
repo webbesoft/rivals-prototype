@@ -35,21 +35,26 @@ class LineupInputForm(forms.Form):
         ],
     )
 
-    def __init__(self, *args, engine, initial_lineup=None, **kwargs):
+    def __init__(self, *args, engine, initial_lineup=None, plan_squad=None, **kwargs):
         from rivals.services.decision_engine import POSITIONS
 
         kwargs.setdefault("auto_id", "lineup_%s")
         super().__init__(*args, **kwargs)
         self.engine = engine
         data = engine.inputs()
+        self.squad = data["ids"] if plan_squad is None else plan_squad
         choices = [
             (
                 pid,
                 f"{engine.name(pid)} · {POSITIONS[engine.players[pid]['element_type']]}",
             )
-            for pid in data["ids"]
+            for pid in self.squad
         ]
         lineup = data.get("lineup") or initial_lineup or {}
+        if plan_squad is not None:
+            lineup = initial_lineup or {}
+            self.fields["mode"].choices = [("planned", "Saved plan XI")]
+            self.fields["mode"].widget = forms.HiddenInput()
         self.fields["starters"] = forms.TypedMultipleChoiceField(
             label="Starting XI",
             choices=choices,
@@ -68,7 +73,11 @@ class LineupInputForm(forms.Form):
         self.initial.update(
             season=engine.context["season"],
             gameweek=engine.context["decision_gameweek"],
-            mode="planned" if data.get("lineup") else "optimised",
+            mode=(
+                "planned"
+                if plan_squad is not None or data.get("lineup")
+                else "optimised"
+            ),
             starters=lineup.get("xi", []),
             captain=lineup.get("captain"),
             vice=lineup.get("vice"),
@@ -98,9 +107,7 @@ class LineupInputForm(forms.Form):
                 "vice": cleaned.get("vice"),
             }
             try:
-                validate_lineup(
-                    lineup, self.engine.inputs()["ids"], self.engine.players
-                )
+                validate_lineup(lineup, self.squad, self.engine.players)
             except ValueError as error:
                 raise forms.ValidationError(str(error))
         cleaned["lineup"] = lineup

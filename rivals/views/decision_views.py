@@ -75,6 +75,22 @@ def report_context(report, user):
     }
 
 
+def saved_transfer_option(engine, saved, opening_lineup=None):
+    chosen = saved.snapshot["chosen"]
+    if (
+        opening_lineup is None
+        and saved.snapshot.get("picked_gameweek") == engine.weeks[0]
+    ):
+        line = chosen["lineups"][0]
+        opening_lineup = {k: line[k] for k in ("xi", "captain", "vice")}
+    return engine.candidate(
+        [(move["out"], move["in"]) for move in chosen["moves"]],
+        engine.evaluate(engine.ids),
+        transfer_week=chosen.get("deferred_week"),
+        opening_lineup=opening_lineup,
+    )
+
+
 def outlook_context(engine, report, manual=None):
     option = manual
     saved = None
@@ -90,6 +106,7 @@ def outlook_context(engine, report, manual=None):
             warning = ""
             current = False
             free_hit_token = None
+            route = saved.snapshot["window"]
             base = published(engine.user)
             if (
                 base
@@ -111,6 +128,14 @@ def outlook_context(engine, report, manual=None):
                 "active_plan": saved,
                 "window_outlook": True,
                 "active_week": first,
+                "window_gain": (
+                    sum(row["gain"] for row in rows if row["gameweek"] >= week)
+                    if route
+                    and not warning
+                    and all(row.get("gain") is not None for row in rows)
+                    else None
+                ),
+                "window_end": rows[-1]["gameweek"] if rows else week,
                 "active_gain": (
                     first["points"] - baseline["points"]
                     if first
@@ -128,20 +153,16 @@ def outlook_context(engine, report, manual=None):
                     else "Player details for your saved lineup are unavailable."
                 ),
             }
-        chosen = saved.snapshot.get("chosen", {})
-        moves = [(move["out"], move["in"]) for move in chosen.get("moves", [])]
-        option = engine.candidate(
-            moves,
-            engine.evaluate(engine.ids),
-            transfer_week=chosen.get("deferred_week"),
-        )
+        option = saved_transfer_option(engine, saved)
         if not option:
+            rows = saved_squad_rows(saved)
             return {
+                "active_week": next((r for r in rows if r["gameweek"] == week), None),
                 "route_warning": "Your saved route no longer fits the current squad or budget. Revise it in the planner.",
                 "active_plan": saved,
                 "window_outlook": True,
                 "outlook_at_save_time": True,
-                "route_weeks": saved_pitch_weeks(engine, saved_squad_rows(saved)),
+                "route_weeks": saved_pitch_weeks(engine, rows),
             }
     baseline = engine.evaluate(engine.ids)
     best = report.get("best")
@@ -158,10 +179,14 @@ def outlook_context(engine, report, manual=None):
         lineup = replace_lineup(lineup, [(m["in"], m["out"]) for m in option["moves"]])
     return {
         "active_plan": saved,
-        "route_lineup_form": LineupInputForm(
-            engine=engine,
-            auto_id="route_lineup_%s",
-            initial_lineup=lineup,
+        "route_lineup_form": (
+            None
+            if saved
+            else LineupInputForm(
+                engine=engine,
+                auto_id="route_lineup_%s",
+                initial_lineup=lineup,
+            )
         ),
         "gain_weeks": option.get("weekly")
         or engine.weekly_comparison(option, baseline),
@@ -411,17 +436,22 @@ def edited_option(engine, edit_plan, report, moves):
     return option
 
 
-def save_edited_transfer(engine, edit_plan, report, option):
+def save_edited_transfer(engine, edit_plan, report, option, *, picked=False):
     if engine.context["next_deadline"] <= timezone.now():
         raise DecisionUnavailable(
             "The deadline has passed. Open the planner for the next gameweek."
         )
     updated_snapshot = {"report": report, "chosen": option}
+    if picked:
+        updated_snapshot["picked_gameweek"] = report["gameweek"]
     # Preserve a past deadline's frozen lineup when editing a deferred move.
     if edit_plan.gameweek < report["gameweek"]:
+        identity = [report["fingerprint"], option["key"]]
+        if picked:
+            identity.append(option["lineups"][0])
         record, _ = DecisionRecord.objects.get_or_create(
             user=engine.user,
-            fingerprint=digest([report["fingerprint"], option["key"]]),
+            fingerprint=digest(identity),
             defaults={
                 "team": engine.team,
                 "season": report["season"],
@@ -676,6 +706,24 @@ def workspace(request):
     )
 
 
+def save_base_lineup(engine, lineup):
+    inputs = engine.inputs()
+    engine.validate_squad(inputs["ids"], holding=True)
+    record = planning_record(engine, inputs)
+    if set(record.squad_ids or engine.public_ids) != set(inputs["ids"]):
+        return None
+    values = {"planned_lineup": lineup}
+    for amount, timestamp in (
+        ("bank", "bank_recorded_at"),
+        ("free_transfers", "free_transfers_recorded_at"),
+    ):
+        if getattr(record, amount) is not None and getattr(record, timestamp) is None:
+            values[timestamp] = record.updated_at
+    if not update_planning_record(record, values):
+        return None
+    return record
+
+
 @planner_timing
 @login_required
 @require_POST
@@ -688,22 +736,8 @@ def update_lineup(request):
         form = LineupInputForm(request.POST, engine=engine)
         if not form.is_valid():
             return lineup_preview_response(request, engine, form=form)
-        inputs = engine.inputs()
-        engine.validate_squad(inputs["ids"], holding=True)
-        record = planning_record(engine, inputs)
-        if set(record.squad_ids or engine.public_ids) != set(inputs["ids"]):
-            return planning_conflict_response(request, engine)
-        values = {"planned_lineup": form.cleaned_data["lineup"]}
-        for amount, timestamp in (
-            ("bank", "bank_recorded_at"),
-            ("free_transfers", "free_transfers_recorded_at"),
-        ):
-            if (
-                getattr(record, amount) is not None
-                and getattr(record, timestamp) is None
-            ):
-                values[timestamp] = record.updated_at
-        if not update_planning_record(record, values):
+        record = save_base_lineup(engine, form.cleaned_data["lineup"])
+        if record is None:
             return planning_conflict_response(request, engine)
     except (DecisionUnavailable, ValueError) as error:
         return render(

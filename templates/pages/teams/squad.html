@@ -1,12 +1,23 @@
 {% load humanize math_filters %}
-    <!-- Squad History Carousel -->
+    {% if squad_view == "next" %}
+    <div id="squad-next" class="mb-8" data-remote-panel data-loading-message="Loading your next XI…" data-error-message="Your XI could not be loaded. Open the lineup to try again.">
+      {% if pitch_loaded %}{% include "partials/squad_next_xi.html" %}
+      {% else %}
+      <div hx-get="{% url 'rivals:teams.next_xi' %}" hx-trigger="load" hx-target="#squad-next" hx-request='{"timeout":30000}'>
+        <p data-panel-status role="status">Loading your next XI…</p>
+        <a class="app-secondary-button" href="{% url 'rivals:teams.next_xi' %}">Open lineup</a>
+      </div>{% endif %}
+    </div>
+    {% else %}
+    {% if squad_view == "points" and show_latest_score %}
+      {% include "partials/score_panel.html" with score_team=team %}
+    {% endif %}
     <div class="mb-8">
       {% include "cotton/components/squad_history_carousel/index.html" %}
     </div>
 
-    {% if user.team_id == team.id %}
-    {% include "partials/window_overview.html" with surface="squad" %}
-    {% elif user.team %}
+    {% endif %}
+    {% if user.team and user.team_id != team.id %}
     <section id="comparison-panel" class="mb-8" data-remote-panel
              data-loading-message="Preparing comparison…" data-error-message="We couldn't prepare this comparison. Please try again.">
       <p data-panel-status role="status" hidden class="mb-3 text-xs text-gray-600"></p>

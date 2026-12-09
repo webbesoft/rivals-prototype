@@ -1,7 +1,9 @@
-<form method="GET" action="{% url 'rivals:teams.lineup' team.id %}"
-      hx-get="{% url 'rivals:teams.lineup' team.id %}" hx-trigger="submit, change, every 120s"
+<form method="GET" action="{% if user.team_id == team.id %}{% url 'rivals:teams.show' team.id %}{% else %}{% url 'rivals:teams.lineup' team.id %}{% endif %}"
+      hx-get="{% url 'rivals:teams.lineup' team.id %}" hx-trigger="{% if user.team_id != team.id %}submit, change, {% endif %}every 120s"
+      {% if user.team_id == team.id %}onchange="this.requestSubmit()"{% endif %}
       hx-target="#squad-history-panel" hx-swap="innerHTML" hx-request='{"timeout":18000}'
       hx-sync="closest [data-remote-panel]:replace" class="lineup-controls flex flex-wrap items-end gap-3 mb-5 text-xs">
+  {% if user.team_id == team.id %}<input type="hidden" name="view" value="points">{% endif %}
   <label>Season
     <select name="season" class="border border-gray-300 p-2" onchange="this.form.elements.gameweek.value = '';">
       {% for season in squad_selection.seasons %}<option value="{{ season }}" {% if season == squad_selection.season %}selected{% endif %}>{{ season }}</option>{% endfor %}

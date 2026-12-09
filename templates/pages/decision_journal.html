@@ -21,6 +21,7 @@
       <div class="window-path-footer">
         {% if decision.can_select_transfer %}<a class="app-secondary-button" href="{% url 'rivals:decisions.workspace' %}?editor=1&amp;plan={{ decision.pk }}">Edit plan</a>
         {% elif decision.can_edit_window %}<a class="app-secondary-button" href="{% url 'rivals:decisions' %}?ahead=1&amp;plan={{ decision.pk }}#window-editor">Edit plan</a>{% endif %}
+        {% if decision.is_active %}{% include "partials/edit_squad_link.html" with edit_week=upcoming.decision_gameweek %}{% endif %}
       {% if decision.available_versions and not decision.is_active or decision.available_versions|length > 1 %}
       <form class="journal-choice" method="post" action="{% url 'rivals:decisions.select' decision.pk %}">{% csrf_token %}
         {% if decision.available_versions|length > 1 %}<label for="version-{{ decision.pk }}">Version</label><select name="revision" id="version-{{ decision.pk }}">{% for v in decision.available_versions %}<option value="{{ v.fingerprint }}">Version {{ v.number }} · GW{{ v.first.gameweek }}–{{ v.last }} · {% include "partials/window_action.html" with first=v.first only %}{% if v.status == "acted" %} · Followed{% elif v.status == "held" %} · Kept squad{% elif v.status == "skipped" %} · Not followed{% endif %}</option>{% endfor %}</select>{% else %}<input type="hidden" name="revision" value="{{ decision.available_versions.0.fingerprint }}">{% endif %}
