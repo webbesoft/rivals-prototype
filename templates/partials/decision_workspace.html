@@ -55,19 +55,7 @@
     </div>
   </details>
   {% if report.alternatives %}{% include "partials/decision_alternatives.html" %}{% endif %}
-  {% if report.rival %}
-  <details class="app-panel planner-disclosure mb-6">
-    <summary><span>Rival scenarios</span><span>{{ report.rival.rival|default:report.rival.league }}</span></summary><div class="planner-disclosure-body">
-    <h2 class="font-bold mb-3">{{ report.rival.league }}</h2>
-    {% if report.rival.unavailable %}<p class="text-sm">The latest rival lineup or standings aren't available yet. Choose a subscribed league and check again after its updates arrive.</p>
-    {% else %}
-      <p class="text-sm mb-3">Target {{ report.rival.rival }} · {{ report.rival.shared }} shared players · {% if report.rival.updated_at %}Standings updated {{ report.rival.updated_at|timesince }} ago.{% endif %}</p>
-      <p class="text-sm mb-3">If both squads stay unchanged, your estimated points gap over this window is {{ report.rival.hold_gap }}. A possible rival captain is {{ report.rival.captain_name }}; your estimated captain-points difference next week is {{ report.rival.hold_captain_swing }}.</p>
-      <p class="text-xs text-gray-600 mb-4">Your rival's next transfers and captain choice are unknown. These scenarios use the last published squad, not inside information.</p>
-      <ul class="text-sm space-y-1">{% for player in report.rival.different_players %}<li>{{ player.side }}: {{ player.name }} · {{ player.points }} projected player points across the window</li>{% endfor %}</ul>
-    {% endif %}
-  </div></details>
-  {% endif %}
+  {% if report.rival %}{% include "partials/rival_scenarios.html" with rival=report.rival %}{% endif %}
   <details class="text-sm text-gray-600 mb-6"><summary class="cursor-pointer">How to read these estimates</summary><p class="mt-3">Blank gameweeks score zero. In a double gameweek, both fixtures count.</p><p class="mt-2">Rolling saves a free transfer for a later deadline. Price changes can affect which moves you can afford.</p></details>
 {% endif %}
 {% endif %}

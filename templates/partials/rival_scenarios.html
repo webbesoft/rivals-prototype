@@ -1,0 +1,42 @@
+<details class="app-panel planner-disclosure rival-forecast mb-6">
+  <summary><span>Rival scenarios</span><span>{{ rival.rival|default:rival.league }}</span></summary>
+  <div class="planner-disclosure-body">
+    {% if rival.unavailable %}
+      <p>Waiting for the latest rival lineup and standings{% if rival.rival %} in {{ rival.league }}{% endif %}.</p>
+    {% else %}
+      <div>
+        <div class="rival-margin{% if rival.hold_gap > 0 %} is-ahead{% elif rival.hold_gap < 0 %} is-behind{% endif %}">
+          <p>GW{{ report.gameweek }}{% if report.horizon > 1 %}–{{ report.end_gameweek }}{% endif %} forecast · If both squads hold</p>
+          <p><strong>{% if rival.hold_gap > 0 %}+{% endif %}{{ rival.hold_gap|floatformat:1 }} <small>pts</small></strong>
+            <span>{% if rival.hold_gap > 0 %}You outscore your rival{% elif rival.hold_gap < 0 %}Your rival outscores you{% else %}Level on points{% endif %}</span></p>
+        </div>
+        <div class="rival-captaincy">
+          <h3>GW{{ report.gameweek }} captaincy</h3>
+          <dl>
+            <div><dt>Projected rival pick</dt><dd>{{ rival.captain_name }}</dd></div>
+            <div><dt>Your points edge</dt><dd>{% if rival.hold_captain_swing == 0 %}Level{% else %}{{ rival.hold_captain_swing|stringformat:"+.1f" }} <small>pts</small>{% endif %}</dd></div>
+          </dl>
+        </div>
+      </div>
+      {% if rival.different_players %}
+      <table class="rival-players">
+        <caption>Top players you don’t share</caption>
+        <thead><tr><th scope="col">Player</th><th scope="col">Squad</th><th scope="col">Projected pts<span class="sr-only"> over the forecast window</span></th></tr></thead>
+        <tbody>
+          {% for player in rival.different_players %}
+          <tr{% if player.side == "You" %} class="rival-player-yours"{% endif %}>
+            <th scope="row">{{ player.name }}</th>
+            <td class="rival-owner">{{ player.side }}</td>
+            <td><div class="rival-player-score"><span class="rival-score-track" aria-hidden="true">{% if player.points > 0 %}<span style="width: {% widthratio player.points rival.different_players.0.points 100 %}%"></span>{% endif %}</span><strong>{{ player.points|floatformat:1 }}</strong></div></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      {% endif %}
+      <div class="rival-forecast-source">
+        <p>{{ rival.league }} · {{ rival.shared }} shared player{{ rival.shared|pluralize }}</p>
+        <p>Based on the last published rival squad.{% if rival.updated_at %} Standings updated {{ rival.updated_at|timesince }} ago.{% endif %}</p>
+      </div>
+    {% endif %}
+  </div>
+</details>

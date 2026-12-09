@@ -859,6 +859,37 @@
 .planner-disclosure > summary:focus-visible { outline: 3px solid #a4762d; outline-offset: 3px; }
 .planner-disclosure-body { padding: 0 24px 24px; font-size: 16px; line-height: 1.6; }
 .planner-disclosure-body > .app-panel { margin-bottom: 0; }
+.rival-forecast { container-type: inline-size; }
+.rival-forecast :is(th, td, dd, strong) { font-variant-numeric: tabular-nums; }
+.rival-margin { padding: .875rem 1rem; background: var(--paper); border-inline-start: 3px solid var(--soft-ink); }
+.rival-margin.is-ahead { background: #eaf0e5; border-color: var(--accent); }
+.rival-margin.is-behind { background: #f3ede3; border-color: #997445; }
+.rival-margin > p:first-child, .rival-captaincy dt, .rival-forecast-source { font-size: .8125rem; color: var(--soft-ink); }
+.rival-margin > p + p { display: flex; flex-wrap: wrap; align-items: baseline; gap: .125rem .75rem; margin-top: .25rem; font-size: .9375rem; }
+.rival-margin strong { font-size: 2.25rem; line-height: 1.1; letter-spacing: -.045em; white-space: nowrap; }
+.rival-margin small, .rival-captaincy small { font-size: .875rem; letter-spacing: 0; }
+.rival-captaincy, .rival-players, .rival-forecast-source { margin-top: 1.25rem; }
+.rival-captaincy h3, .rival-players caption { font-size: 1rem; font-weight: 650; text-align: left; }
+.rival-captaincy dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 24rem; gap: 1rem; margin-top: .375rem; }
+.rival-captaincy dd { font-size: 1.125rem; font-weight: 600; overflow-wrap: anywhere; }
+.rival-players { width: 100%; border-collapse: collapse; text-align: left; }
+.rival-players caption { padding-bottom: .375rem; }
+.rival-players th, .rival-players tbody td { padding: .375rem .375rem .375rem 0; border-bottom: 1px solid var(--rule); }
+.rival-players thead th { font-size: .8125rem; font-weight: 500; letter-spacing: normal; }
+.rival-players :is(th, td):last-child { padding-right: 0; text-align: right; }
+.rival-players tbody th { font-size: .9375rem; font-weight: 650; overflow-wrap: anywhere; }
+.rival-owner { font-size: .8125rem; color: var(--soft-ink); }
+.rival-players tr { --series: #997445; }
+.rival-players .rival-player-yours { --series: var(--accent); }
+.rival-owner::before { content: ''; display: inline-block; width: .45rem; height: .45rem; margin-right: .3rem; border-radius: 50%; background: var(--series); }
+.rival-player-score { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; }
+.rival-score-track { width: clamp(2rem, 12cqi, 7rem); height: .3rem; background: #e3e7de; }
+.rival-score-track > span { display: block; height: 100%; background: var(--series); }
+.rival-player-score strong { min-width: 3.5ch; font-size: 1.125rem; line-height: 1.3; letter-spacing: -.02em; text-align: right; }
+@container (min-width: 43rem) {
+  .rival-forecast .planner-disclosure-body:has(.rival-players) { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); grid-template-rows: auto 1fr; column-gap: 2rem; align-items: start; }
+  .rival-players { grid-column: 2; grid-row: 1 / 3; margin-top: 0; }
+}
 .planner-recommendation-details { margin-top: 20px; border-top: 1px solid var(--rule); }
 .planner-recommendation-details > summary { padding: 18px 0 0; }
 .planner-recommendation-details > .planner-disclosure-body { padding: 20px 0 0; }
