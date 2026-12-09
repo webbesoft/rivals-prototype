@@ -10,7 +10,7 @@
   </dl>
   <p class="window-meta">Estimated gain versus holding, after hits</p>
   <div class="planner-next-footer squad-plan-actions">
-    {% if active_plan %}{% include "partials/edit_squad_link.html" %}<a class="app-primary-button" href="{% url 'rivals:decisions.workspace' %}?editor=1&amp;plan={{ active_plan.pk }}">Edit plan</a>
+    {% if active_plan %}<a class="app-primary-button" href="{% url 'rivals:decisions.workspace' %}?editor=1&amp;plan={{ active_plan.pk }}">Edit plan</a>{% include "partials/edit_squad_link.html" %}
     {% else %}<form method="POST" action="{% url 'rivals:decisions.save' %}">{% csrf_token %}<input type="hidden" name="choice" value="{{ option.save_token }}"><button class="app-primary-button" type="submit">Use this plan</button></form>{% endif %}
   </div>
   {% if option.key == report.best.key %}

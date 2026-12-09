@@ -5,16 +5,17 @@
 <p class="mb-4 text-sm text-gray-600">GW{{ report.gameweek }} · Deadline {{ decision_deadline|date:"D j M H:i T" }}</p>
 {% if window_outlook and active_plan %}
 <section class="app-panel planner-next mb-6">
-  <div class="planner-next-heading"><div><p class="rv-eyebrow">Active plan · GW{{ report.gameweek }}{% if outlook_at_save_time %} · At save time{% endif %}</p>
-    <h2>{% if active_week %}{% include "partials/window_action.html" with first=active_week only %}{% else %}Saved transfer plan{% endif %}</h2></div>
-    {% if active_week %}<span class="planner-hit">{% if active_week.hit == None %}Hit unknown{% elif active_week.hit %}{{ active_week.hit }}-point hit{% else %}No hit{% endif %}</span>{% endif %}
-  </div>
+  <header class="planner-next-heading"><div><p class="rv-eyebrow">Active plan · GW{{ report.gameweek }}{% if outlook_at_save_time %} <span class="whitespace-nowrap">· At save time</span>{% endif %}</p>
+    <h2>{% if active_week %}{% include "partials/window_action.html" with first=active_week only %}{% else %}Saved transfer plan{% endif %}</h2></div></header>
   {% if route_warning %}<p class="app-notice" role="status">{{ route_warning }}</p>{% endif %}
-  {% if window_gain != None %}<p class="planner-next-note"><strong>{{ window_gain|stringformat:"+.1f" }} pts</strong> vs holding over GW{{ report.gameweek }}–{{ window_end }}</p>{% endif %}
+  {% if window_gain != None or active_week %}<dl class="planner-window-metrics">
+    {% if window_gain != None %}<div><dt>GW{{ report.gameweek }}{% if report.gameweek != window_end %}–{{ window_end }}{% endif %} vs holding</dt><dd>{{ window_gain|stringformat:"+.1f" }} <small>pts</small></dd></div>{% endif %}
+    {% if active_week %}<div><dt>Transfer cost</dt><dd>{% if active_week.hit == None %}Unknown{% elif active_week.hit %}{{ active_week.hit }}-point hit{% else %}No hit{% endif %}</dd></div>{% endif %}
+  </dl>{% endif %}
   {% if active_gain != None %}<p class="window-meta">GW{{ report.gameweek }} gain after hits · {{ active_gain|stringformat:"+.1f" }} pts</p>{% endif %}
   <div class="planner-next-footer squad-plan-actions">
-    {% include "partials/edit_squad_link.html" %}
     <a class="app-primary-button" href="{% if active_plan.snapshot.window %}{% url 'rivals:decisions' %}?ahead=1&amp;plan={{ active_plan.pk }}#window-editor{% else %}{% url 'rivals:decisions.workspace' %}?editor=1&amp;plan={{ active_plan.pk }}{% endif %}">Edit plan</a>
+    {% include "partials/edit_squad_link.html" %}
   </div>
 </section>
 {% elif outlook_route %}{% include "partials/planner_recommendation.html" with option=outlook_route %}
