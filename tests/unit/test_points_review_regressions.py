@@ -234,16 +234,24 @@ def test_allowance_text_distinguishes_unknown_and_zero(allowance, moves):
     ) in content
 
 
-@pytest.mark.parametrize("gain,expected", [(None, "—"), (0, "0.0"), (0.6, "+0.6")])
+@pytest.mark.parametrize(
+    "gain,expected", [(None, "—"), (0, "0.0 pts"), (0.6, "+0.6 pts")]
+)
 def test_alternative_header_marks_unknown_immediate_gain(gain, expected):
     report = {
         "gameweek": 11,
-        "alternatives": [{"options": [{"immediate": {"net_gain": gain}}]}],
+        "end_gameweek": 15,
+        "horizon": 5,
+        "alternatives": [
+            {"options": [{"net_gain": 5.6, "immediate": {"net_gain": gain}}]}
+        ],
     }
     content = strip_tags(
         render_to_string("partials/decision_alternatives.html", {"report": report})
     )
-    assert f"GW11: {expected} pts" in content
+    lines = [line.strip() for line in content.splitlines()]
+    assert "+5.6 pts" in lines
+    assert f"GW11 · {expected}" in lines
 
 
 @pytest.mark.parametrize(
