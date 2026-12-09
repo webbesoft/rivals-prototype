@@ -625,8 +625,8 @@
 .rv-dashboard .app-score-panel {
   border-top: 3px solid var(--ink);
 }
-.rv-dashboard .app-score-grid .app-score-value {
-  font-size: 34px;
+.rv-dashboard .app-score-grid {
+  --score-size: 34px;
 }
 .rv-dashboard .app-score-caption {
   font-size: 10px;
@@ -967,8 +967,8 @@
   .rv-plan-route {
     padding: 20px;
   }
-  .rv-dashboard .app-score-grid .app-score-value {
-    font-size: 30px;
+  .rv-dashboard .app-score-grid {
+    --score-size: 30px;
   }
   .rv-watchlist {
     min-width: 570px;

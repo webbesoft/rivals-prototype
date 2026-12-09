@@ -1,0 +1,1 @@
+<p class="app-score-value tabular-nums {{ color|default:'text-text-main' }}"{% if score_summary.updated_at %} style="--score-chars: {{ value|stringformat:'s'|length }}"{% endif %}>{% if score_summary.updated_at %}{{ value }}{% else %}—{% endif %}</p>

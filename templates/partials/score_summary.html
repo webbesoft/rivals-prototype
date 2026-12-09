@@ -13,20 +13,20 @@
 <div class="app-score-grid grid grid-cols-2 md:grid-cols-4">
   <div class="p-5">
     <p class="app-score-caption text-xs tabular-nums uppercase text-gray-500">Gameweek points</p>
-    <p class="app-score-value text-3xl font-black tabular-nums text-pitch">{% if score_summary.updated_at %}{{ score_summary.points|default_if_none:"—" }}{% else %}—{% endif %}</p>
+    {% include "partials/score_value.html" with value=score_summary.points|default_if_none:"—" color="text-pitch" %}
   </div>
   <div class="p-5">
     <p class="app-score-caption text-xs tabular-nums uppercase text-gray-500">Gameweek average</p>
-    <p class="app-score-value text-3xl font-black tabular-nums text-text-main">{% if score_summary.updated_at %}{{ score_summary.average|default_if_none:"—" }}{% else %}—{% endif %}</p>
+    {% include "partials/score_value.html" with value=score_summary.average|default_if_none:"—" %}
     {% if score_summary.updated_at and score_summary.difference != None %}<p class="text-xs tabular-nums text-gray-500">{% if score_summary.difference > 0 %}+{% endif %}{{ score_summary.difference }} vs average</p>{% endif %}
   </div>
   <div class="p-5">
     <p class="app-score-caption text-xs tabular-nums uppercase text-gray-500">Total points</p>
-    <p class="app-score-value text-2xl font-black tabular-nums text-text-main">{% if score_summary.updated_at %}{{ score_summary.total_points|default_if_none:"—"|intcomma }}{% else %}—{% endif %}</p>
+    {% include "partials/score_value.html" with value=score_summary.total_points|default_if_none:"—"|intcomma %}
   </div>
   <div class="p-5">
     <p class="app-score-caption text-xs tabular-nums uppercase text-gray-500">Overall rank</p>
-    <p class="app-score-value text-2xl font-black tabular-nums text-text-main">{% if score_summary.updated_at %}{{ score_summary.overall_rank|default_if_none:"—"|intcomma }}{% else %}—{% endif %}</p>
+    {% include "partials/score_value.html" with value=score_summary.overall_rank|default_if_none:"—"|intcomma %}
   </div>
 </div>
 {% if score_summary.updated_at and not score_summary.gameweek %}<p class="px-5 pb-4 text-xs text-gray-500">No gameweek score is available yet.</p>{% endif %}

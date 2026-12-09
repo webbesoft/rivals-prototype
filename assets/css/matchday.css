@@ -496,10 +496,10 @@
 
 /* The scorecard remains the first view and keeps its refresh/status contract. */
 .matchday-app .app-score-panel { border-top: 3px solid var(--ink); }
-.app-score-grid > div { border-right: 1px solid var(--rule); }
+.app-score-grid > div { container-type: inline-size; border-right: 1px solid var(--rule); }
 .app-score-grid > div:last-child { border-right: 0; }
 .app-score-grid > div:first-child { background: #e9efdf; }
-.matchday-app .app-score-value { font-size: clamp(32px, 4vw, 48px); font-weight: 650; letter-spacing: -1.8px; line-height: 1.2; margin-top: 8px; }
+.matchday-app .app-score-value { font-size: min(var(--score-size, clamp(32px, 4vw, 48px)), calc(160cqi / var(--score-chars, 1))); font-weight: 650; letter-spacing: -.04em; line-height: 1.2; margin-top: 8px; white-space: nowrap; }
 .matchday-app .app-score-caption { font-size: 10px; letter-spacing: .7px; text-transform: uppercase; }
 .matchday-app .app-score-heading { font-size: 12px; text-transform: none; letter-spacing: 0; }
 
