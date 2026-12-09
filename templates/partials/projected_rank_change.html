@@ -1,0 +1,4 @@
+{% load humanize math_filters %}
+<p class="rank-value rank-delta text-2xl font-black tabular-nums {% if change > 0 %}text-success{% elif change < 0 %}text-danger{% else %}text-gray-500{% endif %}">
+  {% if change > 0 %}<span aria-hidden="true">▲</span><span class="rv-sr-only">Up </span>+{{ change|intcomma }}{% elif change < 0 %}<span aria-hidden="true">▼</span><span class="rv-sr-only">Down </span>{{ change|abs|intcomma }}{% elif change == 0 %}— Steady{% else %}—{% endif %}
+</p>

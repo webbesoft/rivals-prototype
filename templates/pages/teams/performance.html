@@ -1,11 +1,11 @@
 {% load humanize math_filters %}
     <div class="app-panel bg-white border border-gray-200 shadow-sm mb-8">
       <!-- Stat Ledger (Hairline-Divided Matrix) -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-gray-200 border-t border-gray-200 bg-gray-50/25">
+      <div class="projection-ledger grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x divide-gray-200 border-t border-gray-200 bg-gray-50/25">
         <!-- 1. Overall Rank -->
         <div class="p-4 sm:p-5">
           <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Overall Rank</p>
-          <p class="text-xl sm:text-2xl font-black tabular-nums text-text-main">
+          <p class="rank-value text-xl sm:text-2xl font-black tabular-nums text-text-main">
             {% if team.current_overall_rank %}#{{ team.current_overall_rank|intcomma }}{% else %}—{% endif %}
           </p>
           <p class="text-xs text-gray-500 tabular-nums mt-0.5">
@@ -16,7 +16,7 @@
         <!-- 2. Projected Finish -->
         <div class="p-4 sm:p-5">
           <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Projected Rank</p>
-          <p class="text-xl sm:text-2xl font-black tabular-nums text-pitch">
+          <p class="rank-value text-xl sm:text-2xl font-black tabular-nums text-pitch">
             {% if projection %}#{{ projection.projected_overall_rank|intcomma }}{% else %}—{% endif %}
           </p>
           <p class="text-xs text-gray-600 tabular-nums mt-0.5 truncate">
@@ -27,19 +27,7 @@
         <!-- 3. Trajectory Delta -->
         <div class="p-4 sm:p-5">
           <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Trajectory</p>
-          <p class="text-xl sm:text-2xl font-black tabular-nums {% if projection and projection.rank_change > 0 %}text-success{% elif projection and projection.rank_change < 0 %}text-danger{% else %}text-gray-500{% endif %}">
-            {% if projection %}
-              {% if projection.rank_change > 0 %}
-                ▲ +{{ projection.rank_change|intcomma }}
-              {% elif projection.rank_change < 0 %}
-                ▼ {{ projection.rank_change|abs|intcomma }}
-              {% else %}
-                — Steady
-              {% endif %}
-            {% else %}
-              —
-            {% endif %}
-          </p>
+          {% include "partials/projected_rank_change.html" with change=projection.rank_change only %}
           <p class="text-xs text-gray-500 tabular-nums mt-0.5">
             vs current rank
           </p>

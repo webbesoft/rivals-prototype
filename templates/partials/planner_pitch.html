@@ -4,10 +4,11 @@
   {% endif %}
   {% if route_pitch and not window_pitch and not saved_outlook %}<p class="text-sm">Lineup edits apply to both outlooks. Each transfer uses the outgoing player’s place.</p>{% endif %}
   {% if report.lineup_warning and not window_pitch %}<p class="app-notice app-notice-warning" role="status">{{ report.lineup_warning }}</p>{% endif %}
+  {% with last_saved=active_plan.snapshot.window.rows|last %}
   <div class="planner-week-switcher" role="group" aria-label="Choose a forecast gameweek">
     {% for week in planner_weeks %}
     {% if not squad_pitch %}<input class="planner-week-toggle" type="radio" name="{{ namespace }}planner-gameweek" id="{{ namespace }}planner-gw-{{ week.gameweek }}" {% if forloop.first %}checked{% endif %}>
-    <label class="planner-week-label" for="{{ namespace }}planner-gw-{{ week.gameweek }}">GW{{ week.gameweek }}{% if week.chip_name %}<span class="rv-sr-only"> · {{ week.chip_name }}</span>{% endif %}</label>{% endif %}
+    <label class="planner-week-label" for="{{ namespace }}planner-gw-{{ week.gameweek }}">GW{{ week.gameweek }}{% if week.chip_name %}<span class="rv-sr-only"> · {{ week.chip_name }}{% if last_saved and week.gameweek > last_saved.gameweek %} (suggested){% endif %}</span>{% endif %}</label>{% endif %}
     <div class="planner-week-panel{% if squad_pitch %} squad-next-panel{% endif %}" role="group" aria-label="Gameweek {{ week.gameweek }} forecast" {% if forloop.first and lineup_form %}data-lineup-pitch-editor{% endif %}>
       {% if not squad_pitch and window_pitch and free_hit_token and week.chip_name == "Free Hit" %}
         <form method="post" action="{% url 'rivals:decisions.window.free_hit' week.gameweek %}">{% csrf_token %}
@@ -42,7 +43,7 @@
         </div>
       </div>
       {% endif %}
-      {% if not squad_pitch %}<div class="lineup-summary planner-formation-heading"><h3 class="lineup-formation"><span class="planner-xi-label" data-lineup-title>{% if window_pitch %}Saved path XI{% elif week.selection == 'planned' %}Your planned XI{% else %}Optimised XI{% endif %}</span> <span data-lineup-formation>{{ week.formation }}</span></h3>{% if forloop.first and lineup_form %}<span>Tap a player to edit</span>{% endif %}</div>{% endif %}
+      {% if not squad_pitch %}<div class="lineup-summary planner-formation-heading"><h3 class="lineup-formation"><span class="planner-xi-label" data-lineup-title>{% if window_pitch and last_saved and week.gameweek > last_saved.gameweek %}Suggested XI{% elif window_pitch %}Saved path XI{% elif week.selection == 'planned' %}Your planned XI{% else %}Optimised XI{% endif %}</span> <span data-lineup-formation>{{ week.formation }}</span></h3>{% if forloop.first and lineup_form %}<span>Tap a player to edit</span>{% endif %}</div>{% endif %}
       {% if forloop.first and lineup_form %}{% include "partials/planned_lineup_form.html" %}{% endif %}
       <div class="lineup-board">
         <div class="lineup-loading" aria-hidden="true"><span class="lineup-spinner"></span><span>Updating forecast…</span></div>
@@ -62,8 +63,9 @@
       {% if forloop.first and lineup_form %}<div class="planner-editor-footer"><p><strong data-lineup-save-state>{% if active_plan and squad_pitch or report.lineup_mode == 'planned' %}Saved lineup{% else %}Optimised lineup{% endif %}</strong></p><div><button type="button" data-lineup-undo hidden>Undo changes</button><button id="{{ namespace }}lineup-save" form="{{ namespace }}planned-lineup-form" class="app-primary-button" type="submit" data-lineup-save>Save lineup</button></div></div>{% endif %}
     </div>
     {% endfor %}
-    {% if not squad_pitch %}<ul class="planner-chip-schedule" aria-label="Scheduled chips">{% for week in planner_weeks %}{% if week.chip_name %}<li>GW{{ week.gameweek }} · {{ week.chip_name }}</li>{% endif %}{% endfor %}</ul>{% endif %}
+    {% if not squad_pitch %}<ul class="planner-chip-schedule" aria-label="Scheduled chips">{% for week in planner_weeks %}{% if week.chip_name %}<li>GW{{ week.gameweek }} · {{ week.chip_name }}{% if last_saved and week.gameweek > last_saved.gameweek %} (suggested){% endif %}</li>{% endif %}{% endfor %}</ul>{% endif %}
   </div>
+  {% endwith %}
   {% if not squad_pitch %}<details class="planner-schedule-details planner-forecast-notes">
     <summary>About these forecasts</summary>
     {% if window_pitch %}

@@ -680,6 +680,10 @@
 .rv-season-outlook .app-panel {
   margin-bottom: 20px;
 }
+.projection-ledger > div { container-type: inline-size; }
+.projection-ledger .rank-value { font-size: clamp(1rem, 15cqi, 1.5rem); white-space: nowrap; }
+.rank-delta { display: inline-flex; align-items: center; gap: .2em; }
+.rank-delta > [aria-hidden] { font-size: .6em; }
 .rv-league-place {
   display: flex;
   align-items: center;
@@ -792,6 +796,9 @@
 .planner-section-heading > span { font-size: 14px; color: var(--soft-ink); }
 .planner-week-switcher { container-type: inline-size; column-gap: 4px; }
 .planner-week-label { position: relative; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@container (max-width: 27rem) {
+  .planner-week-label { flex: 1 0 44px; min-width: 44px; padding-inline: 2px; }
+}
 @container (max-width: 283px) {
   .planner-week-label { flex: 0 0 calc((100% - 8px) / 3); }
 }

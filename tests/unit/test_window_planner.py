@@ -1676,7 +1676,10 @@ def test_worker_carries_legacy_window_into_next_deadline(
             r for r in response.context["routes"] if r["label"] == "Your saved plan"
         )
         assert saved["extended_after"] == 15
-        outlook = client.get(reverse("rivals:decisions.preview")).context["route_weeks"]
+        preview = client.get(reverse("rivals:decisions.preview"))
+        assert preview.content.count(b">Suggested XI</span>") == 1
+        assert preview.content.count(b">Saved path XI</span>") == 5
+        outlook = preview.context["route_weeks"]
         assert [week["gameweek"] for week in outlook] == list(range(11, 17))
         assert [week["net_points"] for week in outlook] == [
             round(row["points"], 1) for row in rows

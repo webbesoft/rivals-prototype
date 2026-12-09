@@ -201,11 +201,11 @@
         </span>
       </div>
 
-      <div class="grid grid-cols-2 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-gray-200">
+      <div class="projection-ledger grid grid-cols-2 md:grid-cols-5 divide-y md:divide-y-0 md:divide-x divide-gray-200">
         <!-- 1. Overall Rank -->
         <div class="p-4 sm:p-5">
           <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Current Rank</p>
-          <p class="text-2xl font-black tabular-nums text-text-main">
+          <p class="rank-value text-2xl font-black tabular-nums text-text-main">
             {% if user_team.current_overall_rank %}#{{ user_team.current_overall_rank|intcomma }}{% else %}—{% endif %}
           </p>
           <p class="text-xs text-gray-500 tabular-nums mt-1">
@@ -216,7 +216,7 @@
         <!-- 2. Projected Finish -->
         <div class="p-4 sm:p-5">
           <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Projected Finish</p>
-          <p class="text-2xl font-black tabular-nums text-pitch">
+          <p class="rank-value text-2xl font-black tabular-nums text-pitch">
             #{{ user_projection.projected_overall_rank|intcomma }}
           </p>
           <p class="text-xs text-gray-600 tabular-nums mt-1">
@@ -227,15 +227,7 @@
         <!-- 3. Trajectory -->
         <div class="p-4 sm:p-5">
           <p class="text-[11px] tabular-nums uppercase tracking-wider text-gray-500 mb-1">Projected rank change</p>
-          <p class="text-2xl font-black tabular-nums {% if user_projection.rank_change > 0 %}text-success{% elif user_projection.rank_change < 0 %}text-danger{% else %}text-gray-500{% endif %}">
-            {% if user_projection.rank_change > 0 %}
-              ▲ +{{ user_projection.rank_change|intcomma }}
-            {% elif user_projection.rank_change < 0 %}
-              ▼ {{ user_projection.rank_change|abs|intcomma }}
-            {% else %}
-              — Steady
-            {% endif %}
-          </p>
+          {% include "partials/projected_rank_change.html" with change=user_projection.rank_change only %}
           <p class="text-xs text-gray-500 tabular-nums mt-1">
             vs current rank
           </p>

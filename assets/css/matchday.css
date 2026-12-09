@@ -824,7 +824,6 @@
   .planner-panel { padding: 12px; }
   .planner-fixture { font-size: 9px; }
   .planner-risk { font-size: 9px; }
-  .planner-week-label { flex: 1 0 44px; min-width: 44px; padding-inline: 6px; }
 }
 
 /* Decision journal: saved moves and their fixed-lineup results. */
@@ -842,6 +841,9 @@
 .journal-status--acted { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 .journal-status--held { background: var(--yellow); border-color: var(--yellow); }
 .journal-card-body { padding: 20px; }
+.journal-plan-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.journal-plan-actions:has(> *) { margin-bottom: 16px; }
+.journal-plan-actions > form { max-width: 100%; margin: 0 0 0 auto; }
 .journal-moves { display: grid; gap: 12px; margin-bottom: 22px; }
 .journal-transfer { display: grid; grid-template-columns: minmax(0, 1fr) 40px minmax(0, 1fr); align-items: center; }
 .journal-transfer > div { display: grid; gap: 5px; padding: 14px; border: 1px solid var(--rule); border-radius: 4px; min-width: 0; }
@@ -890,6 +892,13 @@
 .journal-choice label { font-size: 11px; font-weight: 700; margin-right: 4px; }
 .journal-choice :is(select, button) { min-height: 44px; border: 1px solid var(--rule); border-radius: 4px; padding: 8px 10px; background: var(--surface); color: var(--ink); font-size: 11px; }
 .journal-choice button { font-weight: 800; }
+.journal-select { position: relative; min-width: 0; max-width: 100%; }
+.journal-select select { display: block; width: 100%; max-width: 28rem; appearance: none; padding-inline-end: 2rem; text-overflow: ellipsis; font-size: .875rem; }
+.journal-select::after { content: ''; position: absolute; inset: 50% .85rem auto auto; width: .45rem; height: .45rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: translateY(-70%) rotate(45deg); pointer-events: none; }
+@media (forced-colors: active) {
+  .journal-select select { appearance: auto; }
+  .journal-select::after { display: none; }
+}
 .journal-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .journal-empty { padding: 40px 24px; text-align: center; }
 .journal-empty > span { display: inline-grid; place-items: center; width: 64px; height: 64px; margin-bottom: 16px; border-radius: 50%; background: var(--yellow); font-size: 32px; }
@@ -910,6 +919,9 @@
   .journal-metrics dd { font-size: 26px; }
   .journal-choice label { flex-basis: 100%; }
   .journal-choice select { flex: 1; min-width: 0; }
+  .journal-plan-actions > .journal-choice { flex-basis: 100%; }
+  .journal-plan-actions .journal-select { flex-basis: 100%; }
+  .journal-plan-actions .journal-select select { max-width: none; }
 }
 .app-request-status {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
@@ -1002,7 +1014,7 @@
 .season-goal h3 { font-size: clamp(1.5rem, 3vw, 2.25rem); font-weight: 750; }
 .season-goal figure { width: min(100%, 24rem); }
 .season-goal figcaption, .season-goal summary, .rival-week-row small { font-size: .78rem; color: #52635c; }
-.weekly-rival { border-top: 1px solid #d6ded9; padding-top: .7rem; }
+.weekly-rival { border-top: 1px solid #d6ded9; padding-top: .7rem; container-type: inline-size; }
 .league-positions { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .league-positions th, .league-positions td { padding: .55rem .6rem; text-align: right; }
 .league-positions th:first-child { width: 100%; padding-left: 0; text-align: left; overflow-wrap: anywhere; }
@@ -1014,11 +1026,18 @@
 .league-change { display: inline-flex; align-items: center; gap: .35em; padding: .18rem .55rem; border-radius: .35rem; background: #edf0eb; color: #53605a; font-size: .82rem; font-weight: 600; white-space: nowrap; }
 .league-change.gain { background: #e3f2e8; color: #17603c; }
 .league-change.loss { background: #f9e9e6; color: #903d34; }
-.rival-week-row { display: inline-grid; width: calc(100% - 1.8rem); vertical-align: middle; align-items: center; gap: .5rem; grid-template-columns: 2fr repeat(4, 1fr); }
+.rival-week-row { display: grid; align-items: end; gap: .5rem 1rem; grid-template-columns: 2fr repeat(4, minmax(0, 1fr)); list-style: none; font-variant-numeric: tabular-nums; }
+.rival-week-row::-webkit-details-marker { display: none; }
+.rival-week-row strong { display: flex; align-items: center; gap: .5rem; align-self: center; overflow-wrap: anywhere; }
+.rival-week-row strong::before { content: ''; flex: none; width: .5rem; height: .5rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); }
+.weekly-rival[open] > summary strong::before { transform: rotate(45deg); }
 .rival-week-row small { display: block; }
-@media (max-width: 600px) {
-  .rival-week-row { grid-template-columns: repeat(4, 1fr); }
+@container (max-width: 40rem) {
+  .rival-week-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .rival-week-row strong { grid-column: 1 / -1; }
+}
+@container (max-width: 24rem) {
+  .rival-week-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .brief-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(17rem, 1fr); gap: 1rem; align-items: start; margin-bottom: 1rem; }
