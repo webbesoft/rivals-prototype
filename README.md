@@ -2,7 +2,9 @@
 
 ![Python 3.12+, Django 6.1, SQLite and installable PWA](docs/images/badges.svg)
 
-RivalSpy tracks your Fantasy Premier League mini-leagues. See who’s catching you, find the picks that changed the gap, and plan your next move before the deadline.
+I built this to answer a single question: can I use data to maximise my score in Fantasy Premier League and possibly win the game? And, while I'm at it, also keep track of my mini leagues.
+
+Through this app, I can: see who’s around me in my mini leagues, find the picks that changed the gap, and plan my next move before the deadline.
 
 ## Features
 
