@@ -3,9 +3,18 @@
     <div id="squad-next" class="mb-8" data-remote-panel data-loading-message="Loading your next XI…" data-error-message="Your XI could not be loaded. Open the lineup to try again.">
       {% if pitch_loaded %}{% include "partials/squad_next_xi.html" %}
       {% else %}
-      <div hx-get="{% url 'rivals:teams.next_xi' %}" hx-trigger="load" hx-target="#squad-next" hx-request='{"timeout":30000}'>
-        <p data-panel-status role="status">Loading your next XI…</p>
-        <a class="app-secondary-button" href="{% url 'rivals:teams.next_xi' %}">Open lineup</a>
+      <div class="app-panel squad-next-loading" hx-get="{% url 'rivals:teams.next_xi' %}" hx-trigger="load" hx-target="#squad-next" hx-request='{"timeout":30000}'>
+        <div class="squad-next-loading-header">
+          <span class="lineup-spinner" aria-hidden="true"></span>
+          <p data-panel-status role="status">Loading your next XI…</p>
+          <a class="app-secondary-button" href="{% url 'rivals:teams.next_xi' %}">Open lineup <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="lineup-board squad-next-placeholder" aria-hidden="true">
+          <div class="lineup-pitch">
+            {% include "partials/lineup_pitch_markings.html" %}
+            {% for row in "1343" %}<div class="lineup-row">{% for spot in "1234" %}{% if spot <= row %}<span></span>{% endif %}{% endfor %}</div>{% endfor %}
+          </div>
+        </div>
       </div>{% endif %}
     </div>
     {% else %}

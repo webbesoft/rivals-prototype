@@ -988,9 +988,12 @@
   .lineup-skeleton-row > span { height: 122px; }
 }
 
-.outlook-switch { min-width: 0; }
-.outlook-switch > label { display: inline-block; padding: .5rem .9rem .7rem .35rem; cursor: pointer; }
-.outlook-switch > input:checked + label { font-weight: 700; }
+.outlook-switch { min-width: 0; margin-top: .5rem; }
+.outlook-switch > label { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; min-width: 5rem; padding: .45rem 1rem; margin-block: 0 .8rem; border: 1px solid var(--rule); border-radius: 6px; background: var(--surface); font-size: .875rem; cursor: pointer; }
+.outlook-switch > label:first-of-type { margin-inline-start: clamp(16px, 2vw, 24px); }
+.outlook-switch > label:hover { border-color: var(--accent); }
+.outlook-switch > input:checked + label { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.outlook-switch > input:focus-visible + label { outline: 3px solid #a4762d; outline-offset: 3px; }
 #outlook-route:checked ~ .hold-pitch, #outlook-hold:checked ~ .route-pitch { display: none; }
 .weekly-panel { padding: clamp(1rem, 3vw, 1.6rem); margin-bottom: 1rem; }
 .weekly-panel > * + *, .weekly-panel details > * + * { margin-top: .65rem; }
@@ -1013,6 +1016,20 @@
 .season-goal figure { width: min(100%, 24rem); }
 .season-goal figcaption, .season-goal summary, .rival-week-row small { font-size: .78rem; color: #52635c; }
 .weekly-rival { border-top: 1px solid #d6ded9; padding-top: .7rem; container-type: inline-size; }
+.weekly-rival-body { display: grid; gap: 1rem; padding-block: 1rem; }
+.weekly-rival-overview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.weekly-gap { padding: clamp(.75rem, 2vw, 1.25rem); border-radius: 6px; background: var(--surface-alt); }
+.weekly-gap h3 { font-size: 1rem; font-weight: 700; }
+.weekly-gap > p { margin-top: .5rem; color: var(--soft-ink); font-size: .875rem; }
+.weekly-gap-players { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: clamp(1rem, 3vw, 2rem); margin-top: .45rem; }
+.weekly-gap-players li { display: flex; justify-content: space-between; align-items: baseline; gap: .4rem .75rem; border-bottom: 1px solid var(--rule); padding-block: .4rem; font-size: .875rem; }
+.weekly-gap-players small { display: inline-block; margin-inline-start: .5em; color: var(--soft-ink); font-size: .75rem; }
+.weekly-gap-total { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .4rem 1.5rem; margin-top: .75rem; font-size: .875rem; }
+.weekly-gap-total > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .75rem; }
+.weekly-gap-total > div:last-child { font-weight: 700; }
+.points-delta { color: var(--soft-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.points-delta.is-gain { color: var(--success); font-weight: 700; }
+.points-delta.is-loss { color: var(--danger); font-weight: 700; }
 .league-positions { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .league-positions th, .league-positions td { padding: .55rem .6rem; text-align: right; }
 .league-positions th:first-child { width: 100%; padding-left: 0; text-align: left; overflow-wrap: anywhere; }
@@ -1033,9 +1050,12 @@
 @container (max-width: 40rem) {
   .rival-week-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .rival-week-row strong { grid-column: 1 / -1; }
+  .weekly-gap-players { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 24rem) {
   .rival-week-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .weekly-rival-overview .weekly-metrics { display: grid; width: 100%; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .6rem; }
+  .weekly-rival-overview .weekly-metrics strong { font-size: 1.1rem; overflow-wrap: anywhere; }
 }
 
 .brief-grid { display: grid; grid-template-columns: minmax(0, 1.9fr) minmax(17rem, 1fr); gap: 1rem; align-items: start; margin-bottom: 1rem; }

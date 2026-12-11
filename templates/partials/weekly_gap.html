@@ -1,4 +1,19 @@
-<h3 class="font-bold">Where did the gap come from?</h3>
-{% if gap.hits != None %}
-<ul>{% for name, points, mine, theirs in gap.diffs %}<li>{{ name }} · {% if points > 0 %}+{% endif %}{{ points }} pts{% if mine > 1 or theirs > 1 %} · Your {{ mine }}× / Rival {{ theirs }}×{% endif %}</li>{% endfor %}</ul><p>Hits {% if gap.hits > 0 %}+{% endif %}{{ gap.hits }} = {{ gap.swing }} points for you relative to your rival.</p>
-{% else %}<p>Waiting for player contributions and hits to reconcile with the published scores.</p>{% endif %}
+<section class="weekly-gap">
+  <h3>Where did the gap come from?</h3>
+  {% if gap.hits != None %}
+    {% if gap.diffs %}
+      <ul class="weekly-gap-players" role="list">
+        {% for name, points, mine, theirs in gap.diffs %}
+          <li>
+            <span>{{ name }}{% if mine > 1 or theirs > 1 %}<small>Your {{ mine }}× / Rival {{ theirs }}×</small>{% endif %}</span>
+            <strong class="points-delta {% if points > 0 %}is-gain{% else %}is-loss{% endif %}">{{ points|stringformat:"+d" }} pts</strong>
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}<p>Player contributions were level.</p>{% endif %}
+    <dl class="weekly-gap-total">
+      <div><dt>Transfer hits</dt><dd class="points-delta{% if gap.hits > 0 %} is-gain{% elif gap.hits < 0 %} is-loss{% endif %}">{% if gap.hits %}{{ gap.hits|stringformat:"+d" }}{% else %}0{% endif %} pts</dd></div>
+      <div><dt>Your total swing</dt><dd class="points-delta{% if gap.swing > 0 %} is-gain{% elif gap.swing < 0 %} is-loss{% endif %}">{% if gap.swing %}{{ gap.swing|stringformat:"+d" }}{% else %}0{% endif %} pts</dd></div>
+    </dl>
+  {% else %}<p>Waiting for player contributions and hits to reconcile with the published scores.</p>{% endif %}
+</section>

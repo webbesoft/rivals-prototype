@@ -177,35 +177,37 @@
     </section>
 
     {% if forecast_history %}
-    <section class="rs-wrap" aria-labelledby="forecast-results-title">
-      <h2 id="forecast-results-title">How our predictions performed</h2>
-      <p>Frozen before each deadline. The actual best XI uses the same player pool and club limits, with no budget cap.
-        Both totals include double captain points.</p>
-      <table>
-        <thead>
-          <tr>
-            <th scope="col">Gameweek</th>
-            <th scope="col">Predicted</th>
-            <th scope="col">Our XI scored</th>
-            <th scope="col">Actual best XI</th>
-            <th scope="col">Players matched</th>
-          </tr>
-        </thead>
-        <tbody>{% for record in forecast_history %}{% with metrics=record.outcomes.metrics %}
-          <tr>
-            <th scope="row">GW{{ record.gameweek }}</th>
+    <section class="rs-forecast-results rs-wrap" aria-labelledby="forecast-results-title">
+      <div class="rs-forecast-intro">
+        <h2 id="forecast-results-title">How our predictions performed</h2>
+        <p>We freeze our XI before each deadline. All point totals count the captain twice.</p>
+      </div>
+      <div class="rs-forecast-scores">
+        <table aria-labelledby="forecast-results-title">
+          <thead>
+            <tr>
+              <th scope="col">Gameweek</th>
+              <th scope="col">Predicted</th>
+              <th scope="col" class="rs-forecast-actual">Our XI scored</th>
+              <th scope="col">Actual best XI</th>
+              <th scope="col">Players matched</th>
+            </tr>
+          </thead>
+          <tbody>{% for record in forecast_history %}{% with metrics=record.outcomes.metrics %}
             {% for model, result in metrics.items %}{% if model == 'heuristic-v1' %}
-            <td>{{ result.total_predicted|floatformat:1 }}</td>
-            <td>{{ result.total_actual|floatformat:0 }}</td>
-            <td>{{ result.hindsight_total|floatformat:0 }}</td>
-            <td>{{ result.xi_overlap }}/11</td>
+            <tr>
+              <th scope="row">GW{{ record.gameweek }}</th>
+              <td>{{ result.total_predicted|floatformat:1 }}</td>
+              <td class="rs-forecast-actual">{{ result.total_actual|floatformat:0 }}</td>
+              <td>{{ result.hindsight_total|floatformat:0 }}</td>
+              <td>{{ result.xi_overlap }}/11</td>
+            </tr>
             {% endif %}{% endfor %}
-          </tr>
-          {% endwith %}{% endfor %}
-        </tbody>
-      </table>
-      <p>The hindsight best is a ceiling, not an attainable forecast. Full model comparisons are retained for
-        evaluation.</p>
+            {% endwith %}{% endfor %}
+          </tbody>
+        </table>
+        <p class="rs-data-note">The actual best XI shows the scoring ceiling in hindsight, using the same player pool and club limits with no budget cap.</p>
+      </div>
     </section>
     {% endif %}
 

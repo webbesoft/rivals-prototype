@@ -7,14 +7,16 @@
       <summary class="rival-week-row">
         <strong>{{ rival.team.team_name }}</strong>
         <span><small>GW score</small>{{ rival.net|default_if_none:"—" }} pts</span>
-        <span><small>Your swing</small>{% if rival.gap.swing != None %}{{ rival.gap.swing|stringformat:"+d" }}{% else %}—{% endif %}</span>
+        <span><small>Your swing</small>{% if rival.gap.swing != None %}<span class="points-delta{% if rival.gap.swing > 0 %} is-gain{% elif rival.gap.swing < 0 %} is-loss{% endif %}">{{ rival.gap.swing|stringformat:"+d" }}</span>{% else %}—{% endif %}</span>
         <span><small>Rank change</small>{% if rival.movement != None %}{{ rival.movement|intcomma }}{% else %}—{% endif %}</span>
         <span><small>Captain points</small>{% if rival.captain %}{{ rival.captain.1 }}{% else %}—{% endif %}</span>
       </summary>
-      {% include "partials/weekly_team.html" with review=rival %}
-      {% include "partials/weekly_gap.html" with gap=rival.gap %}
-      {% if rival.ranks %}{% include "partials/weekly_positions.html" with ranks=rival.ranks week=brief.week only %}{% endif %}
-      <a href="{% url 'rivals:teams.compare' rival.team.pk %}?week={{ brief.week }}">Compare teams →</a>
+      <div class="weekly-rival-body">
+        {% url 'rivals:teams.compare' rival.team.pk as compare_url %}
+        {% include "partials/weekly_team.html" with review=rival compare_url=compare_url %}
+        {% include "partials/weekly_gap.html" with gap=rival.gap %}
+        {% if rival.ranks %}{% include "partials/weekly_positions.html" with ranks=rival.ranks week=brief.week only %}{% endif %}
+      </div>
     </details>
   {% endfor %}
 </section>

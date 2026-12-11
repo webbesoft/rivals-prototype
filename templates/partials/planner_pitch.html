@@ -20,7 +20,7 @@
         <p><strong data-lineup-points>{{ week.points|floatformat:1 }}</strong> <span data-lineup-points-note>projected points before hits</span></p>
       </div>
       <p class="window-meta">Deadline {{ decision_deadline|date:"D j M H:i T" }}</p>
-      {% if active_plan %}<p class="squad-plan-source">Saved plan · {% include "partials/window_action.html" with first=active_week only %}{% if outlook_at_save_time %} · At save time{% endif %}</p>{% endif %}
+      {% if active_plan %}<p class="squad-plan-source"><strong>Saved plan</strong> <span>{% include "partials/window_action.html" with first=active_week only %}{% if outlook_at_save_time %} · At save time{% endif %}</span></p>{% endif %}
       {% else %}
       <div class="planner-scorecard" role="group" aria-label="Gameweek {{ week.gameweek }} projected points comparison">
         <div class="planner-score planner-score--yours">

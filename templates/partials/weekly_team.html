@@ -1,4 +1,5 @@
 {% load humanize math_filters %}
+{% if compare_url %}<div class="weekly-rival-overview">{% endif %}
 <div class="weekly-metrics">
   <div><small>{% if review.net != None %}Net points{% else %}Gameweek points{% endif %}</small><strong>{% if review.net != None %}{{ review.net }}{% elif review.score != None %}{{ review.score }}{% else %}—{% endif %}</strong><small>{% if review.hits != None %}{{ review.score }} scored · {{ review.hits }} hit{% else %}Hit cost pending{% endif %}</small></div>
   {% if headline %}
@@ -8,6 +9,10 @@
   {% endif %}
   <div><small>Effective captain</small><strong>{{ review.captain.0|default:"Awaiting picks" }}</strong>{% if review.captain %}<small>{{ review.captain.1 }} pts with armband</small>{% endif %}</div>
 </div>
+{% if compare_url %}
+  <a class="app-primary-button" href="{{ compare_url }}?week={{ brief.week }}">Compare teams <span aria-hidden="true">→</span></a>
+</div>
+{% endif %}
 {% if headline and brief.week == brief.latest %}
 <div class="brief-benchmarks" hx-get="{% url 'rivals:teams.score' user_team.id %}?brief_week={{ brief.week }}"
      hx-trigger="load, every 120s" hx-request='{"timeout":12000}'>

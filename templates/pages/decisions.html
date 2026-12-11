@@ -19,9 +19,23 @@
     {% elif report or decision_error %}
       {% include "partials/decision_preview.html" %}
     {% else %}
-      <div hx-get="{% url 'rivals:decisions.workspace' %}" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout":120000}'>
-        <p role="status" class="window-meta">Loading your next deadline…</p>
-        <a href="{% url 'rivals:decisions.workspace' %}?page=1">View deadline plan</a>
+      <div class="app-panel planner-next planner-loading" data-remote-panel
+           data-loading-message="Preparing your deadline plan…" data-error-message="We couldn't load your deadline plan."
+           data-timeout-message="Preparing your deadline plan took too long."
+           hx-get="{% url 'rivals:decisions.workspace' %}" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout":120000}'>
+        <div class="planner-loading-head">
+          <div class="planner-loading-status">
+            <span class="lineup-spinner" aria-hidden="true"></span>
+            <p data-panel-status role="status">Preparing your deadline plan…</p>
+          </div>
+          <a class="app-secondary-button" href="{% url 'rivals:decisions.workspace' %}?page=1">View deadline plan <span aria-hidden="true">→</span></a>
+        </div>
+        <div class="planner-loading-preview" aria-hidden="true">
+          <span class="skeleton-line skeleton-line--title"></span>
+          <div class="planner-loading-metrics">
+            {% for metric in "123" %}<div><span class="skeleton-line skeleton-line--short"></span><span class="skeleton-line"></span></div>{% endfor %}
+          </div>
+        </div>
       </div>
     {% endif %}
   </div>

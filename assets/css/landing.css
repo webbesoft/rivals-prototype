@@ -651,6 +651,23 @@
   margin: 0;
   max-width: 400px;
 }
+.rs-forecast-results {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: clamp(20px, 4vw, 60px);
+  padding-block: clamp(24px, 4vw, 52px);
+  border-top: 2px solid var(--rs-ink);
+}
+.rs-forecast-intro h2 {
+  line-height: 1.12;
+}
+.rs-forecast-intro p {
+  margin-top: 12px;
+  max-width: 32ch;
+  color: var(--rs-muted);
+  font-size: 14px;
+}
 .rs-feed {
   border-top: 2px solid var(--rs-ink);
   padding-top: 22px;
@@ -663,7 +680,8 @@
   gap: 24px;
   padding-bottom: 25px;
 }
-.rs-feed-heading h2 {
+.rs-feed-heading h2,
+.rs-forecast-intro h2 {
   font-size: 32px;
   font-weight: 600;
   letter-spacing: -1.2px;
@@ -719,34 +737,33 @@
 .rs-table-scroll {
   overflow-x: auto;
 }
-.rs-feed table {
+:is(.rs-feed, .rs-forecast-results) table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.rs-feed thead {
+:is(.rs-feed, .rs-forecast-results) thead {
   font:
     9px ui-monospace,
     monospace;
   color: var(--rs-muted);
   background: #e6eadd;
 }
-.rs-feed th,
-.rs-feed td {
+:is(.rs-feed, .rs-forecast-results) :is(th, td) {
   padding: 11px 12px;
   text-align: right;
   border-bottom: 1px solid var(--rs-rule);
   white-space: nowrap;
 }
-.rs-feed th:first-child {
+:is(.rs-feed, .rs-forecast-results) th:first-child {
   text-align: left;
 }
-.rs-feed thead th {
+:is(.rs-feed, .rs-forecast-results) thead th {
   font-weight: 400;
   padding-block: 8px;
 }
-.rs-feed tbody th {
+:is(.rs-feed, .rs-forecast-results) tbody th {
   font-weight: 600;
 }
 .rs-data-note {
@@ -754,6 +771,29 @@
   line-height: 1.8;
   color: var(--rs-muted);
   margin: 12px 0 0;
+}
+.rs-forecast-results table {
+  font-size: 14px;
+}
+.rs-forecast-results thead {
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.rs-forecast-results thead th {
+  font-weight: 600;
+  vertical-align: bottom;
+  white-space: normal;
+}
+.rs-forecast-results .rs-forecast-actual {
+  background: #dce8d8;
+  color: var(--rs-ink);
+  font-weight: 700;
+}
+.rs-forecast-results .rs-data-note {
+  max-width: 68ch;
+  font-size: 12px;
+  line-height: 1.55;
 }
 .rs-fixtures {
   padding: 24px 0 0 28px;
@@ -1121,8 +1161,30 @@
   .rs-feed-heading {
     display: block;
   }
-  .rs-feed-heading h2 {
+  .rs-feed-heading h2,
+  .rs-forecast-intro h2 {
     font-size: 28px;
+  }
+  .rs-forecast-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rs-forecast-results table {
+    table-layout: fixed;
+  }
+  .rs-forecast-results :is(th, td) {
+    padding-inline: 3px;
+  }
+  .rs-forecast-results thead th {
+    font-size: 11px;
+  }
+  .rs-forecast-results thead th:first-child {
+    width: 25%;
+  }
+  .rs-forecast-results thead th:nth-child(2) {
+    width: 22%;
+  }
+  .rs-forecast-results thead th:last-child {
+    width: 20%;
   }
   .rs-feed-heading > p {
     text-align: left;

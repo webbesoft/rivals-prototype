@@ -5,7 +5,9 @@
       <th scope="row">{{ w.gameweek }}{% if w.edit_query %}<a class="window-edit-week" href="{% url 'rivals:decisions' %}?ahead=1&amp;{{ w.edit_query }}#window-editor" aria-label="Edit gameweek {{ w.gameweek }}">Edit gameweek</a>{% endif %}</th>
       <td>{% for m in w.moves %}<span class="window-move">{{ m.out_name }} → {{ m.in_name }}</span>{% empty %}{% if w.chip == 'freehit' %}Temporary squad{% else %}Hold{% endif %}{% endfor %}</td>
       <td>{% if w.chip %}<strong>{{ w.chip_name }}</strong><small>{{ w.chip_gain|stringformat:"+.1f" }} pts</small><details class="window-scoring"><summary>Scoring squad</summary>{% if w.temporary_xi %}<p>XI · {{ w.temporary_xi|join:", " }}</p>{% endif %}<p>Bench · {{ w.bench_names|join:", " }}</p></details>{% else %}—{% endif %}</td>
-      <td>{{ w.captain_name }}</td><td class="num"><strong>{{ w.points|floatformat:1 }}</strong></td><td class="num">{{ w.gain|stringformat:"+.1f" }}</td><td class="num">{{ w.hit }}</td><td class="num">£{{ w.bank|floatformat:1 }}m</td><td class="num">{{ w.free_next }}</td>
+      <td>{{ w.captain_name }}</td><td class="num"><strong>{{ w.points|floatformat:1 }}</strong></td>
+      <td class="num">{% with gain=w.gain|stringformat:"+.1f" %}{% if gain == '+0.0' or gain == '-0.0' %}<span class="points-delta">0.0</span>{% elif gain %}<span class="points-delta {% if w.gain > 0 %}is-gain{% else %}is-loss{% endif %}">{{ gain }}</span>{% else %}—{% endif %}{% endwith %}</td>
+      <td class="num">{{ w.hit }}</td><td class="num">£{{ w.bank|floatformat:1 }}m</td><td class="num">{{ w.free_next }}</td>
     </tr>{% endfor %}</tbody>
   </table>
 </div>
