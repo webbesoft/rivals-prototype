@@ -1120,6 +1120,30 @@ class GameweekForecast(models.Model):
     selections = models.JSONField()
     outcomes = models.JSONField(default=dict)
 
+    @property
+    def public_result(self):
+        return self.outcomes.get("metrics", {}).get("heuristic-v1", {})
+
+    @property
+    def selection_label(self):
+        return "Original heuristic"
+
+    @property
+    def scout(self):
+        from .services.scout_selection import archived, compare
+
+        pick = archived(self.season, self.gameweek)
+        target = self.public_result.get("hindsight_xi")
+        actual = {int(k): v for k, v in self.outcomes.get("actual", {}).items()}
+        if pick and target and set(pick["ids"]) <= actual.keys():
+            return compare(pick, target, actual)
+
+    @property
+    def scout_source(self):
+        from .services.scout_selection import archived
+
+        return (archived(self.season, self.gameweek) or {}).get("source")
+
     class Meta:
         constraints = [
             models.UniqueConstraint(
@@ -1169,5 +1193,67 @@ class WindowSearch(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["user", "team", "fingerprint"], name="unique_window_search"
+            )
+        ]
+
+
+class RivalsGameweek(models.Model):
+    """One public decision per season and deadline. Settlement is written separately."""
+
+    season = models.CharField(max_length=7)
+    gameweek = models.PositiveSmallIntegerField()
+    deadline = models.DateTimeField()
+    published_at = models.DateTimeField()
+    decision = models.JSONField()
+    best_xi = models.JSONField(default=dict)
+    comparisons = models.JSONField(default=dict)
+    result = models.JSONField(default=dict)
+    ranks = models.JSONField(default=dict)
+
+    def public_record(self):
+        return {
+            key: getattr(self, key)
+            for key in (
+                "season",
+                "gameweek",
+                "deadline",
+                "published_at",
+                "decision",
+                "best_xi",
+                "comparisons",
+                "result",
+                "ranks",
+            )
+        }
+
+    @property
+    def public_result(self):
+        scored = self.result.get("comparisons", {}).get("published", {})
+        if not scored:
+            return {}
+        return dict(
+            total_predicted=self.best_xi["expected_points"],
+            total_actual=scored["points"],
+            hindsight_total=self.result["hindsight"],
+            hindsight_xi=self.result.get("hindsight_ids", []),
+            xi_overlap=scored["matches"],
+        )
+
+    @property
+    def selection_label(self):
+        return self.best_xi.get("model", "")
+
+    @property
+    def scout(self):
+        return self.result.get("comparisons", {}).get("scout")
+
+    @property
+    def scout_source(self):
+        return self.comparisons.get("scout", {}).get("source")
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["season", "gameweek"], name="rivals_public_week"
             )
         ]

@@ -1243,3 +1243,17 @@
     transition: none;
   }
 }
+
+.rs-model-label {
+  display: block;
+  font-size: .73em;
+  font-weight: normal;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.rs-managed .rs-xi > p, .rs-managed .rs-xi > details {
+  margin-block: 1rem;
+}
+.rs-managed .rs-opening .rs-xi-summary {
+  margin-top: 1.5rem;
+}

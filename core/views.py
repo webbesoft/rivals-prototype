@@ -1,6 +1,6 @@
 import datetime
-from django.shortcuts import render
-from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, render
+from django.http import HttpResponse, JsonResponse
 
 from rivals.services.landing_data_service import LandingDataService
 
@@ -10,7 +10,7 @@ def index(request):
 
     context = {
         "current_gameweek": landing_service.get_current_gameweek(),
-        "best_xi": landing_service.get_best_xi(),
+        "best_xi": landing_service.get_best_xi(published_only=True),
         "forecast_history": landing_service.get_forecast_history(),
         "captain_picks": landing_service.get_top_captain_picks(),
         "transfer_trends": landing_service.get_transfer_trends(),
@@ -67,3 +67,17 @@ def sitemap_xml(request):
         xml_lines.append("  </url>")
     xml_lines.append("</urlset>")
     return HttpResponse("\n".join(xml_lines), content_type="application/xml")
+
+
+def rivals_team(request):
+    from rivals.services.rivals_team_display import team_history
+
+    return render(request, "pages/rivals_team.html", team_history())
+
+
+def rivals_team_record(request, year, week):
+    from rivals.models import RivalsGameweek
+
+    season = f"{year}/{(year + 1) % 100:02d}"
+    row = get_object_or_404(RivalsGameweek, season=season, gameweek=week)
+    return JsonResponse(row.public_record())

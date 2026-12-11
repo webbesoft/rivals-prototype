@@ -39,12 +39,28 @@ class LandingDataService:
         cache.set(cache_key, gameweek, self.cache_timeout)
         return gameweek
 
-    def get_best_xi(self) -> Optional[Dict]:
+    def get_best_xi(self, *, published_only=False) -> Optional[Dict]:
         """Maximise next-gameweek expected points with legal formations and club caps.
 
         Uses the same player model as the squad planner. This is an
         unrestricted-budget starting XI, not a complete 15-player FPL squad.
         """
+        if published_only:
+            from rivals.models import RivalsGameweek
+
+            context = GameweekContextService.cached()
+            record = (
+                RivalsGameweek.objects.filter(season=context["season"])
+                .exclude(best_xi={})
+                .order_by("-gameweek")
+                .values("gameweek", "best_xi")
+                .first()
+            )
+            return (
+                {**record["best_xi"], "gameweek": record["gameweek"]}
+                if record
+                else None
+            )
         if active_model_name() == "heuristic-v1":
             cached = cache.get("landing_best_xi_shared_v4_heuristic-v1")
             if cached is not None:
@@ -145,7 +161,7 @@ class LandingDataService:
         return self._points_forecast.points(player["id"], context["decision_gameweek"])
 
     def get_forecast_history(self):
-        from rivals.models import GameweekForecast
+        from rivals.models import GameweekForecast, RivalsGameweek
         from .gameweek_forecast_service import EXPERIMENT_VERSION
 
         context = GameweekContextService.cached()
@@ -154,14 +170,25 @@ class LandingDataService:
                 season=context["season"],
                 version__in=(EXPERIMENT_VERSION, "forecast-experiment-v4"),
             )
-            .only("gameweek", "outcomes")
+            .only("season", "gameweek", "outcomes")
             .exclude(outcomes={})
             .order_by("-gameweek", "-version")
         )
-        latest = {}
+        published = RivalsGameweek.objects.filter(season=context["season"])
+        start = (
+            published.order_by("gameweek").values_list("gameweek", flat=True).first()
+        )
+        if start:
+            records = records.filter(gameweek__lt=start)
+        latest: dict[int, RivalsGameweek | GameweekForecast] = {
+            r.gameweek: r
+            for r in published.filter(
+                result__comparisons__published__isnull=False
+            ).order_by("-gameweek")[:5]
+        }
         for record in records[:10]:
             latest.setdefault(record.gameweek, record)
-        return list(latest.values())[:5]
+        return sorted(latest.values(), key=lambda r: -r.gameweek)[:5]
 
     def get_top_captain_picks(self, limit: int = 5) -> List[Dict]:
         """Get the most captained players this gameweek."""

@@ -132,3 +132,20 @@ the revision so future captures use experiment v4.
 To use the revised calculations in the UI, set
 `FPL_PLAYER_MODEL=decision-v12-calibrated` and deploy both roles with `kamal deploy`.
 See [activation instructions](docs/deployment.md#using-the-revised-calculations-in-the-ui).
+
+## Rivals Team
+
+The public **Rivals Team** page at `/rivals-team/` follows one £100m FPL entry through the season. The worker chooses a legal 15 over a six-gameweek window, compares transfers and all four chips, and publishes one immutable decision per deadline. Settlement uses checked FPL results, bench order, captain fallback and transfer hits. The headline rank compares Rivals with managers who started in the same gameweek. Overall rank includes the zero points before entry. Tied standings can produce a range.
+
+The [GW15 opening record](rivals/data/opening_team_2026_27.json) contains the purchases, starters, bench, captain, price and forecast at selection time. A fresh installation can adopt it before the GW15 deadline. Afterward a new installation starts at its first open deadline. An existing entry that misses a deadline carries forward its permanent lineup.
+
+Run migrations and the normal FPL worker to publish and score the team. To run a job immediately with the current snapshots:
+
+```sh
+python manage.py rivals_team publish
+python manage.py rivals_team compare
+python manage.py rivals_team settle
+python manage.py rivals_team report
+```
+
+The weekly Best XI has its own record. The landing page scores the published selection and labels older heuristic results. In parallel the worker freezes the fixture-adjusted XI, the official Scout selection when available, and a challenger that searches for four matches across 256 joint gameweek simulations. The challenger uses legal one-player swaps from multiple starting lineups. The results page reports actual matches, weeks reaching four and points. The prospective review starts after ten settled weeks with all three model selections.

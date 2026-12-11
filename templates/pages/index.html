@@ -6,6 +6,7 @@
           aria-hidden="true"><i></i><i></i></span>RivalSpy</a>
       <span class="rs-header-note">The league within your league.</span>
       <nav aria-label="Main navigation">
+        <a href="{% url 'core:rivals_team' %}">Rivals Team</a>
         <a class="rs-briefing-link" href="#scouting-feed">FPL briefing</a>
         {% if user.is_authenticated %}<a class="rs-nav-action" href="{% url 'rivals:dashboard' %}">My gameweek <span
             aria-hidden="true"><c-components.icon name="arrow-up-right" /></span></a>
@@ -115,7 +116,7 @@
         <div><span class="rs-kicker">This week’s standout picks</span>
           <h2 id="best-xi-title">Team of the week</h2>
         </div>
-        <p>Next gameweek · RivalSpy expected points</p>
+        <p>{% if best_xi.gameweek %}GW{{ best_xi.gameweek }} · Frozen before the deadline{% else %}Next gameweek · RivalSpy expected points{% endif %}</p>
       </header>
       <p class="rs-xi-intro">The starting XI with the highest projected score, including its captain.</p>
       {% if best_xi %}
@@ -140,7 +141,7 @@
       <p class="rs-xi-empty">The best XI will appear when expected points are available for enough players. If FPL data
         is temporarily unavailable, check back for the next update.</p>
       {% endif %}
-      <p class="rs-data-note">Highest combined RivalSpy expected points for the next gameweek across valid FPL starting
+      <p class="rs-data-note">Highest combined RivalSpy expected points across valid FPL starting
         formations, with at most three players per club. No budget cap; starting XI only. Captain points count twice.
         Projections are estimates, not guaranteed returns. Inputs: Fantasy Premier League.</p>
     </section>
@@ -193,20 +194,18 @@
               <th scope="col">Players matched</th>
             </tr>
           </thead>
-          <tbody>{% for record in forecast_history %}{% with metrics=record.outcomes.metrics %}
-            {% for model, result in metrics.items %}{% if model == 'heuristic-v1' %}
+          <tbody>{% for record in forecast_history %}{% with result=record.public_result %}
             <tr>
-              <th scope="row">GW{{ record.gameweek }}</th>
+              <th scope="row">GW{{ record.gameweek }}<small class="rs-model-label">{{ record.selection_label }}</small></th>
               <td>{{ result.total_predicted|floatformat:1 }}</td>
               <td class="rs-forecast-actual">{{ result.total_actual|floatformat:0 }}</td>
               <td>{{ result.hindsight_total|floatformat:0 }}</td>
               <td>{{ result.xi_overlap }}/11</td>
             </tr>
-            {% endif %}{% endfor %}
             {% endwith %}{% endfor %}
           </tbody>
         </table>
-        <p class="rs-data-note">The actual best XI shows the scoring ceiling in hindsight, using the same player pool and club limits with no budget cap.</p>
+        <p class="rs-data-note">We compare our picks with the highest-scoring legal XI from the same player pool, with no budget cap. When players tie, the official FPL Dream Team can include different names.</p>
       </div>
     </section>
     {% endif %}

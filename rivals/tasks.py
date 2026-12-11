@@ -163,6 +163,18 @@ def ingest(state):
     context = GameweekContextService.cached()
     if context["stale"] or not context["season"]:
         raise RuntimeError("Fresh season context required before ingestion")
+    if state.kind.startswith("rivals_team"):
+        from rivals.services import rivals_team
+
+        guard = lambda: check_refresh_owner(state)
+        if state.kind == "rivals_team_review":
+            rivals_team.settle(api, guard)
+        else:
+            row = rivals_team.publish(guard)
+            if state.kind == "rivals_team_study" and row:
+                rivals_team.study_week(row, guard)
+                rivals_team.collect_scout(row, guard)
+        return {}
     if state.kind == "window_plan":
         from rivals.services.window_results import compute_window
 
@@ -427,6 +439,8 @@ def refresh_tick():
     enqueue_refresh("decisions", context=context)
     enqueue_refresh("forecasts", context=context)
     for kind in ("forecast_sources", "forecast_study", "forecast_labels"):
+        enqueue_refresh(kind, context=context)
+    for kind in ("rivals_team", "rivals_team_study", "rivals_team_review"):
         enqueue_refresh(kind, context=context)
     enqueue_refresh("forecast_reviews", context=context)
     enqueue_refresh("forecast_histories", context=context)
