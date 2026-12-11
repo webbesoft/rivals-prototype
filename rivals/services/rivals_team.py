@@ -21,18 +21,26 @@ from .rivals_team_results import SCORE_FIELDS, pending_ranks, score_team, settle
 POSITIONS = ("Goalkeeper", "Defenders", "Midfielders", "Forwards")
 
 
+OPENING_WEEK = ("2026/27", 15)
+
+
 def opening_receipt(season, week, deadline, now):
-    """The launch entry was chosen once. Installations can publish it before GW15 closes."""
-    if (season, week) != ("2026/27", 15):
+    """Return the frozen entry, an empty dict while waiting, or None for an unrelated deadline."""
+    if (season, week) != OPENING_WEEK:
         return None
     path = Path(__file__).resolve().parents[1] / "data" / "opening_team_2026_27.json"
-    receipt = json.loads(path.read_text())
+    try:
+        receipt = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
     frozen = timezone.datetime.fromisoformat(receipt["published_at"])
     if (
-        not frozen <= now < deadline
+        now >= deadline
         or timezone.datetime.fromisoformat(receipt["deadline"]) != deadline
     ):
         return None
+    if now < frozen:
+        return {}
     best = receipt["best_xi"]
     best["pool"] = [
         dict(id=pid, team=club, element_type=pos)
@@ -145,8 +153,11 @@ def publish(guard=None):
                 previous = carry(previous, e["id"], at, guard)
     if not week or (previous and deadline - now > timedelta(hours=24)):
         return None
-    if not previous and (receipt := opening_receipt(season, week, deadline, now)):
-        return commit_week(season, week, deadline, receipt, guard)
+    if (
+        not previous
+        and (receipt := opening_receipt(season, week, deadline, now)) is not None
+    ):
+        return commit_week(season, week, deadline, receipt, guard) if receipt else None
     clubs = {t["id"]: t["short_name"] for t in b["teams"]}
     players = [
         p
@@ -360,14 +371,20 @@ def final_stats(api, row, removed):
                     api.make_request(f"{api.BASE_URL}/element-summary/{pid}/") or {}
                 ).get("history")
                 if not isinstance(history, list) or any(
-                    h.get("round") is None
-                    or (
-                        h["round"] == row.gameweek
-                        and any(h.get(field) != 0 for field in SCORE_FIELDS)
-                    )
-                    for h in history
+                    h.get("round") is None for h in history
                 ):
                     continue
+                legs = [h for h in history if h["round"] == row.gameweek]
+                if any(
+                    type(h.get(field)) is not int
+                    for h in legs
+                    for field in SCORE_FIELDS
+                ):
+                    continue
+                stats[pid] = {
+                    field: sum(h[field] for h in legs) for field in SCORE_FIELDS
+                }
+                continue
         stats[pid] = dict.fromkeys(SCORE_FIELDS, 0)
     return stats
 
@@ -428,8 +445,16 @@ def settle(api, guard=None):
             pending := pending_ranks(row.ranks)
         ):
             status = api.make_request(f"{api.BASE_URL}/event-status/") or {}
-            if status.get("leagues", "").lower() != "updated" or not any(
-                s.get("event") == row.gameweek for s in status.get("status", [])
+            updates = status.get("status") or []
+            if (
+                status.get("leagues", "").lower() != "updated"
+                or not updates
+                or not all(
+                    s.get("event") == row.gameweek
+                    and s.get("points") == "r"
+                    and s.get("bonus_added") is True
+                    for s in updates
+                )
             ):
                 continue
             ranks = settled_ranks(
@@ -441,8 +466,10 @@ def settle(api, guard=None):
                 b["total_players"],
                 cohorts=pending,
             )
-            if ranks and (
-                not ctx["next_deadline"] or timezone.now() < ctx["next_deadline"]
+            if (
+                ranks
+                and api.make_request(f"{api.BASE_URL}/event-status/") == status
+                and (not ctx["next_deadline"] or timezone.now() < ctx["next_deadline"])
             ):
                 with transaction.atomic():
                     if guard:

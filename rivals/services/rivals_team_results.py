@@ -184,16 +184,7 @@ def settled_ranks(api, gw, start, total, transfers, field_limit, *, cohorts=COHO
         return {}
     base = first["id"] - int(first["short_name"].split("-")[1])
 
-    @lru_cache(maxsize=None)
-    def transfer_count(entry, points):
-        data = api.make_request(f"{api.BASE_URL}/entry/{entry}/") or {}
-        if (
-            data.get("current_event") == gw
-            and data.get("summary_overall_points") == points
-        ):
-            return data.get("last_deadline_total_transfers")
-        return None
-
+    transfer_count = lru_cache(maxsize=None)(api.fetch_settled_transfer_count)
     ranks = {}
     for key, lid, name in (
         ("same_start", base + start, f"Gameweek {start}"),
@@ -212,16 +203,26 @@ def settled_ranks(api, gw, start, total, transfers, field_limit, *, cohorts=COHO
         first_page = fetch(1)
         if not (first_page or {}).get("standings", {}).get("results"):
             continue
+        revision = first_page.get("last_updated_data")
+        if not revision:
+            continue
+
+        def same_board(n):
+            board = first_page if n == 1 else fetch(n)
+            return (
+                board if board and board.get("last_updated_data") == revision else None
+            )
+
         count = first_page["league"].get("rank_count") or (
             overall.get("rank_count") if key == "overall" else None
         )
         try:
             bound = count or field_limit
             ranks[key] = rank_band(
-                lambda n: first_page if n == 1 else fetch(n),
+                same_board,
                 total,
                 transfers,
-                transfer_count,
+                lambda entry, points: transfer_count(entry, gw, points, revision),
                 bound,
                 page_size=50,
             )

@@ -112,7 +112,7 @@ def parse_article(html, players, teams):
                 + re.escape(surname)
                 + r"(?:\s*\(£[\d.]+m\))?\s+(?:(?:(?:is|has been)\s+)?"
                 r"(?:named|picked|selected|chosen)\s+(?:as\s+)?(?:the\s+)?captain"
-                r"|retains\s+the\s+armband|continues\s+as\s+captain)\b",
+                r"|(?:(?:is|has been)\s+)?handed\s+the\s+armband|retains\s+the\s+armband|continues\s+as\s+captain)\b",
                 sentence,
                 re.I,
             ):

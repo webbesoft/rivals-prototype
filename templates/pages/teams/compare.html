@@ -16,7 +16,7 @@
   {% endif %}
 
   <section class="rv-forecast" aria-labelledby="forecast-heading">
-    <div><p class="rv-eyebrow">Looking ahead{% if comparison.current_gameweek %} / GW{{ comparison.current_gameweek|add:1 }}{% endif %}</p><h2 id="forecast-heading">Projected gameweek points</h2></div>
+    <div><p class="rv-eyebrow">Looking ahead{% if comparison.forecast_origin %} / GW{{ comparison.forecast_origin|add:1 }}{% endif %}</p><h2 id="forecast-heading">Projected gameweek points</h2></div>
     <dl class="rv-forecast-values"><div><dt>Your expected points</dt><dd>{{ comparison.projected_gw_outcome.my_expected|floatformat:1|default:"—" }}</dd></div><div><dt>Rival expected points</dt><dd>{{ comparison.projected_gw_outcome.rival_expected|floatformat:1|default:"—" }}</dd></div><div><dt>Projected difference</dt><dd>{% if comparison.projected_gw_outcome %}{% if comparison.projected_gw_outcome.difference > 0 %}+{% endif %}{{ comparison.projected_gw_outcome.difference|floatformat:1 }}{% else %}—{% endif %}</dd></div></dl>
     <p class="rv-footnote">Estimates use recent form, fixture difficulty and player selection rates.</p>
   </section>

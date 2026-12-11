@@ -63,6 +63,7 @@ def _skip_refresh(state, kind, context, now, force):
     return bool(
         not force
         and not rolled_over
+        and not (kind in ("rivals_team", "rivals_team_study") and state.status == "pending")
         and state.last_success_at
         and (now - state.last_success_at).total_seconds() < interval
     )

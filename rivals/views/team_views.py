@@ -576,6 +576,7 @@ def team_compare(request, team_id):
         int(my_team.fpl_team_id),
         int(rival_team.fpl_team_id),
         include_models=(my_team, rival_team),
+        gameweek=request.GET.get("week"),
     )
 
     from rivals.services.weekly_briefing import briefing

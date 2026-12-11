@@ -336,7 +336,11 @@ def test_scout_reader_resolves_club_and_single_name_and_requires_eleven():
         "captain": 411,
     }
     assert not scout_selection.parse_article(headings, ps, teams)
-    for wording in ("retains the armband", "continues as captain"):
+    for wording in (
+        "retains the armband",
+        "continues as captain",
+        "is handed the armband",
+    ):
         article_html = html.replace("is named captain", wording)
         assert scout_selection.parse_article(article_html, ps, teams) == {
             "ids": ids,
@@ -491,10 +495,15 @@ def test_commit_keeps_first_public_record_and_comparison():
 
 
 def test_settled_rank_uses_correct_cohort_and_verified_transfer_profiles():
-    api = Mock()
+    from rivals.services.fpl_api_service import FplApiService
+
+    api = FplApiService()
+    api.make_request = Mock()
+    api.fetch_mini_league_page = Mock()
+    revision = "2026-12-15T12:00:00Z"
     api.BASE_URL = "https://example.org/api"
     profile: dict = dict(
-        current_event=14,
+        current_event=15,
         leagues={
             "classic": [
                 {"id": 276, "short_name": "event-1"},
@@ -507,13 +516,18 @@ def test_settled_rank_uses_correct_cohort_and_verified_transfer_profiles():
         if url.endswith("/entry/1/"):
             return profile
         return dict(
-            current_event=14, summary_overall_points=50, last_deadline_total_transfers=2
+            last_updated_data=revision,
+            current_event=15,
+            summary_overall_points=50,
+            last_deadline_total_transfers=2,
         )
 
     api.make_request.side_effect = get
 
     def page(lid, n):
+        assert lid in (289, 314)
         return {
+            "last_updated_data": revision,
             "league": {"name": "Overall" if lid == 314 else "Gameweek 14", "id": lid},
             "standings": {
                 "page": n,
@@ -530,13 +544,17 @@ def test_settled_rank_uses_correct_cohort_and_verified_transfer_profiles():
         }
 
     api.fetch_mini_league_page.side_effect = page
-    assert settled_ranks(api, 14, 14, 50, 2, 3) == {
+    assert settled_ranks(api, 15, 14, 50, 2, 3) == {
         "overall": RankBand([2, 4]),
         "same_start": RankBand([2, 4]),
     }
+    assert {call.args[0] for call in api.fetch_mini_league_page.call_args_list} == {
+        289,
+        314,
+    }
     assert settled_ranks(api, 13, 14, 50, 2, 3) == {}
     profile["leagues"]["classic"] = []
-    assert settled_ranks(api, 14, 14, 50, 2, 3) == {}
+    assert settled_ranks(api, 15, 14, 50, 2, 3) == {}
 
 
 @pytest.mark.django_db
@@ -649,7 +667,9 @@ def test_partial_settlement_retries_labels_and_preserves_the_rank_at_the_time():
     api.fetch_bootstrap_static.return_value = dict(
         events=events, total_players=11_000_000
     )
-    api.make_request.return_value = dict(leagues="Updated", status=[{"event": 15}])
+    api.make_request.return_value = dict(
+        leagues="Updated", status=[{"event": 15, "points": "r", "bonus_added": True}]
+    )
     api.fetch_gameweek_live.return_value = {}
     SyncState.objects.create(key="context", kind="context", payload={"events": events})
     with patch("django.utils.timezone.now", return_value=NOW):
@@ -838,7 +858,11 @@ def test_scout_feed_ignores_old_and_unmatched_articles():
 
 
 def test_missing_pages_and_stale_transfer_profiles_widen_or_defer_rank():
-    api = Mock()
+    from rivals.services.fpl_api_service import FplApiService
+
+    api = FplApiService()
+    api.make_request = Mock()
+    api.fetch_mini_league_page = Mock()
     api.BASE_URL = "https://example.org/api"
     api.make_request.side_effect = lambda url: (
         dict(
@@ -860,6 +884,7 @@ def test_missing_pages_and_stale_transfer_profiles_widen_or_defer_rank():
         if n > 1:
             return None
         return {
+            "last_updated_data": "2026-12-15T12:00:00Z",
             "league": {"id": lid, "name": "Gameweek 15"},
             "standings": {
                 "page": n,
@@ -895,6 +920,9 @@ def test_receipt_publishes_each_comparison_at_its_capture_time():
         FplSnapshot.objects.create(
             key=key, payload=payload, updated_at=frozen, expires_at=DEADLINE
         )
+    FplSnapshot.objects.update(updated_at=frozen - timedelta(seconds=1))
+    with patch("django.utils.timezone.now", return_value=frozen - timedelta(seconds=1)):
+        assert rivals_team.publish() is None and not RivalsGameweek.objects.exists()
     with patch("django.utils.timezone.now", return_value=frozen):
         row = rivals_team.publish()
         assert row.decision == RECEIPT["decision"] and not row.comparisons
@@ -920,13 +948,13 @@ def test_receipt_publishes_each_comparison_at_its_capture_time():
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("kind", ["rivals_team", "rivals_team_study"])
-def test_missing_snapshot_at_1155_is_eligible_again_before_noon(kind):
+def test_missing_snapshot_can_retry_at_next_tick_before_noon(kind):
     from rivals.services.gameweek_context_service import GameweekContextService
     from rivals.services.refresh_service import enqueue_refresh
     from rivals.tasks import refresh_resource
 
-    deadline = DEADLINE.replace(hour=12, minute=0)
-    attempt = deadline - timedelta(minutes=5)
+    deadline = DEADLINE
+    attempt = deadline - timedelta(seconds=90)
     events = [
         dict(id=14, deadline_time=(deadline - timedelta(days=7)).isoformat()),
         dict(id=15, deadline_time=deadline.isoformat()),
@@ -942,15 +970,23 @@ def test_missing_snapshot_at_1155_is_eligible_again_before_noon(kind):
     with patch("django.utils.timezone.now", return_value=attempt):
         refresh_resource.now(kind, 1)
     state = SyncState.objects.get(key=kind)
-    assert state.status == "ok" and state.last_success_at == attempt
+    assert state.status == "pending" and state.last_success_at is None
     with patch(
         "django.utils.timezone.now", return_value=attempt + timedelta(minutes=1)
     ):
-        assert not enqueue_refresh(kind, context=context)
-    with patch(
-        "django.utils.timezone.now", return_value=attempt + timedelta(minutes=2)
-    ):
+        for key, data in [("bootstrap", {"events": events}), ("fixtures", [])]:
+            FplSnapshot.objects.create(
+                key=key,
+                payload=data,
+                updated_at=deadline - timedelta(seconds=30),
+                expires_at=deadline,
+            )
         assert enqueue_refresh(kind, context=context)
+        refresh_resource.now(kind, 2)
+        state.refresh_from_db()
+        assert (
+            state.status == "ok" and RivalsGameweek.objects.filter(gameweek=15).exists()
+        )
 
 
 def test_late_goals_count_only_for_players_on_the_pitch():
@@ -1024,7 +1060,9 @@ def test_settlement_retries_only_provisional_ranks_and_checks_cutoff_under_lock(
     cutoff = DEADLINE + timedelta(days=7)
     api = Mock()
     api.fetch_bootstrap_static.return_value = dict(events=events, total_players=500)
-    api.make_request.return_value = dict(leagues="Updated", status=[{"event": 15}])
+    api.make_request.return_value = dict(
+        leagues="Updated", status=[{"event": 15, "points": "r", "bonus_added": True}]
+    )
     row = RivalsGameweek.objects.create(
         season="2026/27",
         gameweek=15,
@@ -1104,7 +1142,8 @@ def test_only_confirmed_absentees_receive_zero_and_later_weeks_settle():
     api.fetch_gameweek_live.side_effect = live
     summary = {
         "history": [
-            dict(round=15, total_points=0, minutes=90, yellow_cards=0, red_cards=0)
+            dict(round=15, total_points=5, minutes=90, yellow_cards=0, red_cards=0),
+            dict(round=15, total_points=2, minutes=80, yellow_cards=0, red_cards=0),
         ]
     }
     api.make_request.side_effect = lambda url: (
@@ -1113,10 +1152,6 @@ def test_only_confirmed_absentees_receive_zero_and_later_weeks_settle():
     with patch(
         "django.utils.timezone.now", return_value=other_week + timedelta(days=1)
     ):
-        rivals_team.settle(api)
-        first.refresh_from_db()
-        assert not first.result  # A later departure cannot zero out a known appearance.
-        summary["history"] = []
         full = stats.pop(unavailable)
         rivals_team.settle(api)
         second.refresh_from_db()
@@ -1125,6 +1160,94 @@ def test_only_confirmed_absentees_receive_zero_and_later_weeks_settle():
         rivals_team.settle(api)
         first.refresh_from_db()
         second.refresh_from_db()
-        assert first.result["points"][str(left)] == 0
+        assert (
+            first.result["points"][str(left)] == 7 and left in first.result["counted"]
+        )
         assert second.result["points"][str(left)] == 2
         assert second.result["total"] == first.result["net"] + second.result["net"]
+
+
+def test_unchanged_points_do_not_certify_tie_break_transfers():
+    from rivals.services.fpl_api_service import FplApiService
+
+    api = FplApiService()
+    profile = {
+        "current_event": 15,
+        "leagues": {
+            "classic": [
+                {"short_name": "event-1", "id": 276},
+                {"short_name": "overall", "id": 314},
+            ]
+        },
+    }
+    revision = "2026-12-15T12:00:00Z"
+    profiles = {2: 4, 3: 3}
+
+    def read(url):
+        entry = int(url.rstrip("/").split("/")[-1])
+        if entry == 1:
+            return profile
+        return dict(
+            current_event=15,
+            summary_overall_points=50,
+            last_deadline_total_transfers=profiles[entry],
+            last_updated_data=revision,
+        )
+
+    board = {
+        "league": {"id": 314, "name": "Overall"},
+        "standings": {
+            "page": 1,
+            "has_next": False,
+            "results": [
+                {"entry": 2, "total": 50, "rank": 1},
+                {"entry": 3, "total": 50, "rank": 2},
+            ],
+        },
+        "last_updated_data": "2026-12-14T12:00:00Z",
+    }
+    with (
+        patch.object(api, "make_request", side_effect=read),
+        patch.object(api, "fetch_mini_league_page", return_value=board),
+    ):
+        assert settled_ranks(api, 15, 14, 50, 3, 2, cohorts=["overall"]) == {
+            "overall": RankBand([1, 3], provisional=True)
+        }
+        board["last_updated_data"] = revision
+        board["standings"]["results"] = [
+            {"entry": 3, "total": 50, "rank": 1},
+            {"entry": 2, "total": 50, "rank": 2},
+        ]
+        assert settled_ranks(api, 15, 14, 50, 3, 2, cohorts=["overall"]) == {
+            "overall": RankBand([1, 2])
+        }
+
+
+@pytest.mark.django_db
+def test_reclaimed_worker_cannot_load_the_next_generation_as_its_own():
+    from django.db.models.query import QuerySet
+    from rivals.tasks import refresh_resource, check_refresh_owner
+
+    kind = "rivals_team"
+    old = SyncState.objects.create(key=kind, kind=kind, status="queued", generation=1)
+    update = QuerySet.update
+
+    def reclaim(query, **values):
+        changed = update(query, **values)
+        if values.get("status") == "running":
+            update(
+                SyncState.objects.filter(pk=old.pk),
+                generation=2,
+                status="running",
+                lease_until=NOW + timedelta(minutes=15),
+            )
+        return changed
+
+    with (
+        patch.object(QuerySet, "update", reclaim),
+        patch("rivals.tasks.ingest") as ingest,
+    ):
+        refresh_resource.now(kind, 1)
+        ingest.assert_not_called()
+    with pytest.raises(RuntimeError, match="superseded"):
+        check_refresh_owner(old)

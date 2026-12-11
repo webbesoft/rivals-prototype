@@ -179,6 +179,20 @@ class FplApiService:
             f"?page_standings={page}"
         )
 
+    def fetch_settled_transfer_count(self, entry, gameweek, points, revision):
+        if not revision:
+            return None
+        profile = self.make_request(f"{self.BASE_URL}/entry/{entry}/") or {}
+        # Current FPL profiles are unversioned. Equal points alone cannot certify
+        # that transfers and standings came from the same completed update.
+        if (
+            profile.get("last_updated_data") == revision
+            and profile.get("current_event") == gameweek
+            and profile.get("summary_overall_points") == points
+        ):
+            return profile.get("last_deadline_total_transfers")
+        return None
+
     def fetch_team_history(self, team_id: str) -> dict | None:
         return self.make_request(f"{self.BASE_URL}/entry/{team_id}/history/")
 

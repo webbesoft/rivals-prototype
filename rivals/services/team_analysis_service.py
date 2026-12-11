@@ -12,7 +12,7 @@ from rivals.models import SyncState
 
 from ..models import Team
 from .fpl_api_service import FplApiService
-from .gameweek_context_service import GameweekContextService
+from .gameweek_context_service import GameweekContextService, requested_gameweek
 from .active_player_forecast import (
     active_cache_stamp,
     active_model_name,
@@ -1108,6 +1108,7 @@ class TeamAnalysisService:
         my_fpl_team_id: int,
         rival_fpl_team_id: int,
         include_models: Optional[Tuple[Team, Team]] = None,
+        gameweek: int | str | None = None,
     ) -> Dict[str, Any]:
         """
         Compare two teams and produce comprehensive comparison dict.
@@ -1115,9 +1116,10 @@ class TeamAnalysisService:
         try:
             self.api.TIMEOUT = 4
             self.ensure_data()
-            gw = self.current_gw
-            if not gw:
+            current = self.current_gw
+            if not current:
                 return {"error": "Lineups are not available for comparison yet."}
+            gw = requested_gameweek(gameweek, current)
             my_picks = self._comparison_picks(my_fpl_team_id, gw)
             rival_picks = self._comparison_picks(rival_fpl_team_id, gw)
 
@@ -1185,10 +1187,10 @@ class TeamAnalysisService:
 
             # Get fixture schedules (squad aggregate)
             my_fixtures = self.calculate_squad_difficulty_schedule(
-                my_picks.get("picks", []), gw, 6
+                my_picks.get("picks", []), current, 6
             )
             rival_fixtures = self.calculate_squad_difficulty_schedule(
-                rival_picks.get("picks", []), gw, 6
+                rival_picks.get("picks", []), current, 6
             )
 
             # Transfer recommendations
@@ -1246,6 +1248,7 @@ class TeamAnalysisService:
                     "difference": round(projected_diff, 1),
                 },
                 "current_gameweek": gw,
+                "forecast_origin": current,
                 "analysis_timestamp": timezone.now().isoformat(),
             }
         except Exception as e:

@@ -6,6 +6,14 @@ from django.utils.dateparse import parse_datetime
 from rivals.models import SyncState
 
 
+def requested_gameweek(value, latest):
+    if value is None:
+        return latest
+    return next(
+        (week for week in range(1, latest + 1) if str(week) == str(value)), latest
+    )
+
+
 class GameweekContextService:
     @staticmethod
     def derive(events, fixtures=None, now=None):

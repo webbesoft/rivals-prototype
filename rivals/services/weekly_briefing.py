@@ -15,6 +15,7 @@ from rivals.models import (
     SquadHistory,
 )
 from rivals.services.decision_engine import FORMATIONS
+from rivals.services.gameweek_context_service import requested_gameweek
 
 
 def player_review(rows):
@@ -201,7 +202,7 @@ def briefing(user, context, requested_week, teams, leagues):
     if not latest:
         return {"season": season, "goal": goal}
     previous = min(latest - 1, context.get("latest_checked_gameweek", 0))
-    week = previous if previous and requested_week == str(previous) else latest
+    week = requested_gameweek(requested_week, latest)
     reviews = weekly_reviews(
         [user.team, *teams], season, week, [league.pk for league in leagues]
     )

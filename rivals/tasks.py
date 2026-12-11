@@ -34,10 +34,18 @@ def refresh_resource(key, generation):
     )
     if not claimed:
         return
-    state = SyncState.objects.get(key=key)
+    state = SyncState.objects.filter(
+        key=key, generation=generation, status="running"
+    ).first()
+    if state is None:
+        return
     try:
         payload = ingest(state)
-        if state.kind == "forecast_study" and not payload["captured"]:
+        if (
+            state.kind in ("forecast_study", "rivals_team", "rivals_team_study")
+            and payload is not None
+            and payload.get("captured") is False
+        ):
             SyncState.objects.filter(
                 pk=state.pk, generation=generation, status="running"
             ).update(
@@ -171,9 +179,21 @@ def ingest(state):
             rivals_team.settle(api, guard)
         else:
             row = rivals_team.publish(guard)
-            if state.kind == "rivals_team_study" and row:
+            if row is None:
+                return {"captured": False}
+            if state.kind == "rivals_team_study":
                 rivals_team.study_week(row, guard)
                 rivals_team.collect_scout(row, guard)
+                row.refresh_from_db(fields=["comparisons"])
+                if (
+                    not {
+                        rivals_team.best_xi_study.VERSION,
+                        "fixture-difficulty",
+                        "scout",
+                    }
+                    <= row.comparisons.keys()
+                ):
+                    return {"captured": False}
         return {}
     if state.kind == "window_plan":
         from rivals.services.window_results import compute_window

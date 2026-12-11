@@ -183,3 +183,38 @@ def test_recent_transfer_news_is_limited_to_relevant_players_and_last_week(
     result = client.get(reverse("rivals:teams.transfers", args=[own.pk]))
     assert result.status_code == 200
     assert result.context["recent_news"] == [sold, bought]
+
+
+def test_week_link_selects_both_historical_squads(client, team_pages):
+    from rivals.services.team_analysis_service import TeamAnalysisService
+    from unittest.mock import Mock, call
+
+    own, _ = team_pages
+    rival = Team.objects.create(fpl_team_id="23", team_name="Rival")
+    api = Mock()
+    api.fetch_team_picks.return_value = {"picks": [], "entry_history": {"bank": 0}}
+    api.fetch_team_basic_info.return_value = {}
+    service = TeamAnalysisService(api=api)
+    service.bootstrap = {"elements": []}
+    service.current_gw = 14
+    ctx = dict(season="2026/27", scoring_gameweek=14, latest_checked_gameweek=13)
+    with (
+        patch("rivals.views.team_views.TeamAnalysisService", return_value=service),
+        patch(
+            "rivals.views.team_views.GameweekContextService.cached", return_value=ctx
+        ),
+        patch("rivals.services.weekly_briefing.enqueue_squad"),
+    ):
+        for query, week in [({"week": 12}, 12), ({}, 14)]:
+            response = client.get(
+                reverse("rivals:teams.compare", args=[rival.pk]), query
+            )
+            assert (
+                response.context["brief"]["week"]
+                == response.context["comparison"]["current_gameweek"]
+                == week
+            )
+            assert api.fetch_team_picks.call_args_list[-2:] == [
+                call(int(own.fpl_team_id), week),
+                call(23, week),
+            ]
