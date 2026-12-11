@@ -54,6 +54,24 @@ def saved_route(publication, active):
     ):
         if route := publication.result.get("saved"):
             return route, True, ""
+        frame = publication.frame
+        unpriced = {p for p in frame["ids"] if str(p) not in frame["sales"]}
+        for row in saved_squad_rows(active):
+            week = row["gameweek"]
+            if week not in frame["weeks"]:
+                continue
+            for move in row["moves"]:
+                incoming = frame["players"].get(str(move["in"]))
+                if move["out"] in unpriced and incoming:
+                    seller = frame["players"][str(move["out"])]["name"]
+                    buyer = incoming["name"]
+                    return (
+                        None,
+                        True,
+                        f"The saved GW{week} transfer {seller} → {buyer} needs a "
+                        f"confirmed selling price for {seller}. Enter it under Plan "
+                        "settings in the next-deadline transfer editor.",
+                    )
         return (
             None,
             True,

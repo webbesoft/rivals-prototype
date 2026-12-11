@@ -1338,6 +1338,61 @@ def test_window_comparison_warns_when_no_plan_fits_and_survives_refresh(
     assert not client.get(reset.headers["HX-Push-Url"]).context["pin"]
 
 
+def test_window_explains_a_missing_saved_sale_alongside_a_valid_edit(manager, client):
+    from django.utils import timezone
+    from rivals.services.window_results import search_key
+
+    login(client, manager)
+    now = timezone.now()
+    f = frame((15,))
+    f.update(season="2026/27")
+    f["players"]["8"]["name"] = "Rogers"
+    f["players"]["9"]["name"] = "Doku"
+    f["players"]["16"]["name"] = "Barnes"
+    original = {"week": 15, "move": "buy", "out": 8, "in": 16, "chip": "none"}
+    route = compute_paths(f, original)["paths"][0]
+    record = DecisionRecord.objects.create(
+        user=manager,
+        team=manager.team,
+        season=f["season"],
+        gameweek=15,
+        fingerprint="saved-with-confirmed-price",
+        snapshot={"window": route},
+    )
+
+    del f["sales"]["8"]
+    assert WindowPlanner(f).replay(route["rows"]) is None
+    base = WindowSearch.objects.create(
+        user=manager,
+        team=manager.team,
+        fingerprint=search_key(f, {}),
+        frame=f,
+        deadline=now + timezone.timedelta(days=1),
+        prepared_at=now,
+        complete=True,
+        result={
+            **compute_paths(f, {}),
+            "saved_id": record.pk,
+            "saved_fingerprint": record.fingerprint,
+        },
+    )
+    url = reverse("rivals:decisions.window")
+    params = {**original, "out": 9, "plan": record.pk, "revision": record.fingerprint}
+    pending = client.get(url, params)
+    row = WindowSearch.objects.get(pin=pending.context["pin"])
+    deepen_window_search.now(row.pk, base.pk)
+
+    compared = client.get(url, {**params, "partial": 1})
+    assert not compared.context["no_match"]
+    assert "Your choices" == compared.context["routes"][0]["label"]
+    assert compared.context["routes"][0]["token"]
+    assert (
+        "The saved GW15 transfer Rogers → Barnes needs a confirmed selling price for Rogers."
+        in compared.content.decode()
+    )
+    assert b"no longer fits" not in compared.content
+
+
 def test_window_waits_for_earlier_chip_and_accepts_corrected_holdings(
     manager, api, current_history
 ):
