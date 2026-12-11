@@ -1257,6 +1257,87 @@ def test_pin_uses_its_own_publication_and_recovers_abandoned_job(manager, client
     assert choices[0]["token"] != choices[1]["token"]
 
 
+def test_window_comparison_warns_when_no_plan_fits_and_survives_refresh(
+    manager, client
+):
+    from django.utils import timezone
+    from rivals.services.window_results import search_key
+
+    login(client, manager)
+    now = timezone.now()
+    f = frame((15,))
+    f.update(season="2026/27")
+    del f["sales"]["10"]
+    f["players"]["16"]["price"] = 55
+    f["players"]["9"]["price"] = f["sales"]["9"] = 60
+    base = WindowSearch.objects.create(
+        user=manager,
+        team=manager.team,
+        fingerprint=search_key(f, {}),
+        frame=f,
+        deadline=now + timezone.timedelta(days=1),
+        prepared_at=now,
+        complete=True,
+        result=compute_paths(f, {}),
+    )
+    params = {
+        "ahead": "1",
+        "week": "15",
+        "move": "buy",
+        "out": "8",
+        "in": "16",
+        "chip": "none",
+    }
+    url = reverse("rivals:decisions.window")
+    pending = client.get(url, params, HTTP_HX_REQUEST="true")
+    assert pending.context["pin_pending"]
+    assert b"Comparing plans" in pending.content
+    row = WindowSearch.objects.get(pin=read_pin(params, f))
+    deepen_window_search.now(row.pk, base.pk)
+
+    poll = client.get(url, {**params, "partial": 1}, HTTP_HX_REQUEST="true")
+    assert poll.context["no_match"]
+    assert "HX-Push-Url" not in poll.headers
+    assert b'role="status" class="app-notice app-notice-warning ' in poll.content
+    assert b"No plan fits these choices" in poll.content
+    assert b"Best score without your choices" in poll.content
+    assert not DecisionRecord.objects.exists()
+
+    refreshed = client.get(pending.headers["HX-Push-Url"])
+    assert refreshed.context["editor"]["out"] == "8"
+    assert refreshed.content.index(b'id="window-editor"') < refreshed.content.index(
+        b"No plan fits these choices"
+    )
+
+    params["out"] = "10"
+    missing_price = client.get(url, params)
+    row = WindowSearch.objects.get(pin=missing_price.context["pin"])
+    deepen_window_search.now(row.pk, base.pk)
+    missing_price = client.get(url, params)
+    assert missing_price.context["no_match"]
+    assert "Confirm P10’s selling price" in missing_price.content.decode()
+    assert (
+        f"{reverse('rivals:decisions.workspace')}?editor=1"
+        in missing_price.content.decode()
+    )
+
+    params["out"] = "9"
+    valid = client.get(url, params)
+    row = WindowSearch.objects.get(pin=valid.context["pin"])
+    deepen_window_search.now(row.pk, base.pk)
+    result = client.get(url, params)
+    assert not result.context["no_match"]
+    choice = result.context["routes"][0]
+    assert choice["label"] == "Your choices" and choice["token"]
+    assert [(move["out"], move["in"]) for move in choice["rows"][0]["moves"]] == [
+        (9, 16)
+    ]
+    assert not DecisionRecord.objects.exists()
+
+    reset = client.get(url, {"ahead": "1"}, HTTP_HX_REQUEST="true")
+    assert not client.get(reset.headers["HX-Push-Url"]).context["pin"]
+
+
 def test_window_waits_for_earlier_chip_and_accepts_corrected_holdings(
     manager, api, current_history
 ):

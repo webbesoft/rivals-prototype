@@ -306,11 +306,22 @@ def window_context(request):
             pin_error = "That gameweek is outside the current forecast. Choose another gameweek."
             editor = {}
         editor["week"] = str(frame["weeks"][0])
+    no_match = bool(pin and row.complete and not row.result["paths"])
+    unpriced_sale = ""
+    if (
+        no_match
+        and pin.get("move") == "buy"
+        and (out := pin.get("out"))
+        and str(out) not in frame["sales"]
+    ):
+        unpriced_sale = frame["players"][str(out)]["name"]
     return {
         "edit_plan": edit_plan,
         "edit_query": urlencode(edit_params),
         "editor": editor,
-        "editor_first": bool(edit_plan or "edit_week" in request.GET or pin_error),
+        "editor_first": bool(
+            edit_plan or "edit_week" in request.GET or pin or pin_error
+        ),
         "routes": routes,
         "has_window_plan": bool(
             active
@@ -331,7 +342,8 @@ def window_context(request):
         "retrying": status == "error",
         "pending": not row.complete or status in ("queued", "running", "error"),
         "pin_pending": bool(pin and not row.complete),
-        "no_match": row.complete and not row.result["paths"],
+        "no_match": no_match,
+        "unpriced_sale": unpriced_sale,
         "warning": warning,
         "pin_error": pin_error,
         "query": urlencode({**edit_params, **pin}),
@@ -379,7 +391,16 @@ def window(request):
         if request.GET.get("partial")
         else "partials/window_planner.html"
     )
-    return render(request, template, window_context(request))
+    response = render(request, template, window_context(request))
+    if (
+        request.headers.get("HX-Request") == "true"
+        and request.GET.get("ahead") == "1"
+        and not request.GET.get("partial")
+    ):
+        response["HX-Push-Url"] = reverse(
+            "rivals:decisions", query=request.GET, fragment="window-results"
+        )
+    return response
 
 
 def free_hit_draft(data, frame, route, baseline, week, clubs):

@@ -1,16 +1,16 @@
-<section class="window-planner" id="window-planner" tabindex="-1" hx-get="{% url 'rivals:decisions.window' %}{% if query %}?{{ query }}{% endif %}" hx-trigger="planning-updated from:body" hx-swap="outerHTML" aria-labelledby="window-heading">
+<section class="window-planner" id="window-planner" tabindex="-1" hx-get="{% url 'rivals:decisions.window' %}{% if query %}?{{ query }}{% endif %}" hx-trigger="planning-updated from:body" hx-swap="outerHTML" hx-history="false" aria-labelledby="window-heading">
   <h2 class="app-section-title" id="window-heading">Transfer and chip planner</h2>
   {% if not editor_first %}{% include "partials/window_results.html" %}{% endif %}
   {% if weeks %}
     <section id="window-editor" tabindex="-1" class="window-pins" aria-labelledby="window-pins-heading">
       <h3 id="window-pins-heading">{% if edit_plan %}Edit saved plan{% else %}Change a gameweek{% endif %}</h3>
-      <form action="{% url 'rivals:decisions' %}#window-results" method="get" hx-get="{% url 'rivals:decisions.window' %}" hx-target="#window-planner" hx-swap="outerHTML show:#window-results:top" data-window-editor>
+      <form action="{% url 'rivals:decisions' %}#window-results" method="get" hx-get="{% url 'rivals:decisions.window' %}" hx-target="#window-planner" hx-swap="outerHTML show:#window-results:top" data-loading-label="Comparing plans…" data-window-editor>
         <input type="hidden" name="ahead" value="1">
         {% if edit_plan %}<input type="hidden" name="plan" value="{{ edit_plan.pk }}"><input type="hidden" name="revision" value="{{ edit_plan.fingerprint }}">{% endif %}
         {% for row in edit_plan.snapshot.window.rows %}{% if row.gameweek in weeks %}
           <p data-saved-week="{{ row.gameweek }}" {% if editor.week != row.gameweek|stringformat:"s" %}hidden{% endif %}><strong>Saved for GW{{ row.gameweek }}</strong> · {% include "partials/window_action.html" with first=row only %}</p>
         {% endif %}{% endfor %}
-        <p>Choose a transfer, a chip, or both. RivalSpy recalculates the other moves.</p>
+        <p>Choose a transfer, a chip, or both. Compare plans previews your choices. To keep a result, select <strong>{% if edit_plan or has_window_plan %}Save and use plan{% else %}Use this plan{% endif %}</strong> on that plan.</p>
         <div class="window-fields">
           <label>Gameweek <select name="week">{% for w in weeks %}<option value="{{ w }}" {% if editor.week == w|stringformat:"s" %}selected{% endif %}>GW{{ w }}</option>{% endfor %}<option value="all" {% if editor.week == 'all' %}selected{% endif %}>All gameweeks</option></select></label>
           <label>Transfer <select name="move">
@@ -32,7 +32,7 @@
         </div>
         <button class="app-primary-button" type="submit">Compare plans</button>
         {% if edit_plan %}<a class="app-secondary-button" href="{% url 'rivals:decisions.journal' %}">Cancel</a>
-        {% elif pin or pin_error %}<a class="app-secondary-button" href="{% url 'rivals:decisions' %}?ahead=1#window-planner" hx-get="{% url 'rivals:decisions.window' %}" hx-target="#window-planner" hx-swap="outerHTML">Reset choices</a>{% endif %}
+        {% elif pin or pin_error %}<a class="app-secondary-button" href="{% url 'rivals:decisions' %}?ahead=1#window-results" hx-get="{% url 'rivals:decisions.window' %}?ahead=1" hx-target="#window-planner" hx-swap="outerHTML">Reset choices</a>{% endif %}
       </form>
     </section>
   {% endif %}
