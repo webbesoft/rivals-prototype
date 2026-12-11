@@ -1,7 +1,6 @@
 """Public rendering of frozen decisions. All reads are local."""
 
 from rivals.models import RivalsGameweek
-from .best_xi_study import VERSION
 from .gameweek_context_service import GameweekContextService
 from .rivals_team_planner import CHIPS
 
@@ -23,14 +22,6 @@ def team_history():
         .order_by("-gameweek")
     )
     weeks = []
-    trackers = {}
-    paired_weeks = 0
-    labels = {
-        "published": "Published Best XI",
-        "fixture-difficulty": "Fixture-adjusted XI",
-        VERSION: "Four-match selector",
-        "scout": "FPL Scout",
-    }
     for row in records:
         d = row.decision
         names = d["players"]
@@ -45,15 +36,6 @@ def team_history():
             )
 
         lineup = [player(p) for p in d["xi"]]
-        comparisons = []
-        outcomes = row.result.get("comparisons", {})
-        paired = {"published", VERSION, "fixture-difficulty"} <= outcomes.keys()
-        if paired:
-            paired_weeks += 1
-        for key, entry in outcomes.items():
-            if paired:
-                trackers.setdefault(key, []).append(entry)
-            comparisons.append(dict(label=labels.get(key, key), **entry))
         ranks_expired = row.gameweek < (context["scoring_gameweek"] or 0)
         provisional = row.ranks.get("provisional", {})
         weeks.append(
@@ -95,8 +77,11 @@ def team_history():
                 overall=rank_text(
                     row.ranks.get("overall"), ranks_expired, provisional.get("overall")
                 ),
-                comparisons=comparisons,
-                scout_source=row.comparisons.get("scout", {}).get("source"),
+                comparisons=[
+                    dict(label=row.PUBLIC_XI_LABELS[key], **entry)
+                    for key, entry in row.public_comparison_results.items()
+                ],
+                scout_source=row.scout_source,
             )
         )
     settled = next((w for w in weeks if w["settled"]), None)
@@ -105,15 +90,4 @@ def team_history():
         weeks=weeks,
         latest=weeks[0] if weeks else None,
         settled=settled,
-        paired_weeks=paired_weeks,
-        study=[
-            dict(
-                label=labels[k],
-                weeks=len(v),
-                success=sum(x["matches"] >= 4 for x in v),
-                mean=sum(x["matches"] for x in v) / len(v),
-                points=sum(x["points"] for x in v),
-            )
-            for k, v in trackers.items()
-        ],
     )

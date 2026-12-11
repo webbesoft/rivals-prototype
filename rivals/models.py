@@ -1200,6 +1200,12 @@ class WindowSearch(models.Model):
 class RivalsGameweek(models.Model):
     """One public decision per season and deadline. Settlement is written separately."""
 
+    PUBLIC_XI_LABELS = {
+        "published": "Published Best XI",
+        "fixture-difficulty": "Fixture-adjusted XI",
+        "scout": "FPL Scout",
+    }
+
     season = models.CharField(max_length=7)
     gameweek = models.PositiveSmallIntegerField()
     deadline = models.DateTimeField()
@@ -1210,7 +1216,7 @@ class RivalsGameweek(models.Model):
     result = models.JSONField(default=dict)
     ranks = models.JSONField(default=dict)
 
-    def public_record(self):
+    def full_record(self):
         return {
             key: getattr(self, key)
             for key in (
@@ -1225,6 +1231,23 @@ class RivalsGameweek(models.Model):
                 "ranks",
             )
         }
+
+    def public_record(self):
+        record = self.full_record()
+        record["comparisons"] = {
+            k: v for k, v in self.comparisons.items() if k in self.PUBLIC_XI_LABELS
+        }
+        if "comparisons" in self.result:
+            record["result"] = {
+                **self.result,
+                "comparisons": self.public_comparison_results,
+            }
+        return record
+
+    @property
+    def public_comparison_results(self):
+        outcomes = self.result.get("comparisons", {})
+        return {k: outcomes[k] for k in self.PUBLIC_XI_LABELS if k in outcomes}
 
     @property
     def public_result(self):

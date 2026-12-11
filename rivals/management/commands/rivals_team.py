@@ -23,7 +23,7 @@ class Command(BaseCommand):
             rows = RivalsGameweek.objects.order_by("season", "gameweek")
             self.stdout.write(
                 json.dumps(
-                    [r.public_record() for r in rows], default=str, ensure_ascii=False
+                    [r.full_record() for r in rows], default=str, ensure_ascii=False
                 )
             )
             return

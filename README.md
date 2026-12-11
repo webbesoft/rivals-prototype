@@ -148,4 +148,6 @@ python manage.py rivals_team settle
 python manage.py rivals_team report
 ```
 
-The weekly Best XI has its own record. The landing page scores the published selection and labels older heuristic results. In parallel the worker freezes the fixture-adjusted XI, the official Scout selection when available, and a challenger that searches for four matches across 256 joint gameweek simulations. The challenger uses legal one-player swaps from multiple starting lineups. The results page reports actual matches, weeks reaching four and points. The prospective review starts after ten settled weeks with all three model selections.
+The weekly Best XI has its own record. The landing page scores the published selection and labels older heuristic results. The Rivals Team page compares matches and points for the published XI, the fixture-adjusted XI and the official Scout when available. Before each deadline, the worker checks for the Premier League’s Scout Selection article until it can identify all eleven players and the captain. It saves the first verified selection and its source for that gameweek.
+
+The internal `rivals_team report` command also includes the challenger that searches for four matches across 256 joint gameweek simulations. The challenger uses legal one-player swaps from multiple starting lineups. The prospective review starts after ten settled weeks with all three model selections.

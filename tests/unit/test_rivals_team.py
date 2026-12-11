@@ -7,6 +7,7 @@ from unittest.mock import Mock, patch
 
 import pytest
 from django.test import Client
+from django.utils.html import strip_tags
 
 from rivals.models import FplSnapshot, RivalsGameweek, SyncState
 from rivals.services import rivals_team, scout_selection
@@ -243,8 +244,13 @@ def test_deadline_publication_carry_and_final_results():
             and row.best_xi["ids"] == RECEIPT["best_xi"]["ids"]
         )
         assert "scout" in row.comparisons
-        assert Client().get("/rivals-team/").status_code == 200
-        assert "Haaland" in Client().get("/rivals-team/").content.decode()
+        response = Client().get("/rivals-team/")
+        assert response.status_code == 200
+        page = response.content.decode()
+        assert "Haaland" in page and row.scout_source in page
+        assert "Goalkeeper Dubravka 1st sub Diop 2nd sub Greaves 3rd sub Hughes" in (
+            " ".join(strip_tags(page).split())
+        )
     with patch(
         "django.utils.timezone.now", return_value=DEADLINE + timedelta(seconds=1)
     ):
@@ -277,7 +283,19 @@ def test_deadline_publication_carry_and_final_results():
             "xi_overlap": row.result["comparisons"]["published"]["matches"],
             "hindsight_xi": row.result["hindsight_ids"],
         }
-        assert "4+ matches" in Client().get("/rivals-team/").content.decode()
+        page = Client().get("/rivals-team/").content.decode()
+        assert "Goalkeeper Dubravka 2 pts 1st sub Diop 2 pts" in " ".join(
+            strip_tags(page).split()
+        )
+        assert "FPL Scout" in page and "Published Best XI" in page
+        assert "Four-match" not in page and "4+ matches" not in page
+        record = Client().get("/rivals-team/2026/15/record.json").json()
+        assert set(record["comparisons"]) == {"fixture-difficulty", "scout"}
+        assert set(record["result"]["comparisons"]) == {
+            "published",
+            "fixture-difficulty",
+            "scout",
+        }
     with patch("django.utils.timezone.now", return_value=DEADLINE + timedelta(days=8)):
         rivals_team.publish()
         carried = RivalsGameweek.objects.get(gameweek=16)
@@ -756,10 +774,9 @@ def test_command_and_scheduled_team_jobs_share_one_record():
         assert "GW15 published" in out.getvalue()
         report = StringIO()
         call_command("rivals_team", "report", stdout=report)
-        assert (
-            json.loads(report.getvalue())[0]["best_xi"]["ids"]
-            == RECEIPT["best_xi"]["ids"]
-        )
+        reported = json.loads(report.getvalue())[0]
+        assert reported["best_xi"]["ids"] == RECEIPT["best_xi"]["ids"]
+        assert "four-matches-v1" in reported["comparisons"]
         with (
             patch(
                 "rivals.services.gameweek_context_service.GameweekContextService.cached",

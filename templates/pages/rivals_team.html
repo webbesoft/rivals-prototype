@@ -8,10 +8,13 @@
     <section class="rs-opening rs-wrap">
       <h1>Rivals Team</h1>
       <p>A hypothetical £100m FPL squad. RivalSpy picks the team, makes transfers and plays chips each week.</p>
-      {% if latest %}<div class="rs-xi-summary"><span>{{ season }} · Started GW{{ latest.decision.start }}</span>
-        <span><strong>{{ settled.result.total|default_if_none:"0"|default:"0" }}</strong> total points</span>
-        <span>Same-start rank <strong>{{ settled.same_start|default:"Pending" }}</strong></span>
-        <span>Overall rank <strong>{{ settled.overall|default:"Pending" }}</strong></span></div>
+      {% if latest %}
+        <dl class="rs-team-standings">
+          <div><dt>Season · Started GW{{ latest.decision.start }}</dt><dd>{{ season }}</dd></div>
+          <div><dt>Total points</dt><dd>{{ settled.result.total|default:"0" }}</dd></div>
+          <div><dt>Same-start rank</dt><dd>{{ settled.same_start|default:"Pending" }}</dd></div>
+          <div><dt>Overall rank</dt><dd>{{ settled.overall|default:"Pending" }}</dd></div>
+        </dl>
         {% if settled %}<p class="rs-data-note">Hypothetical standings after GW{{ settled.gw }}. A range shows where Rivals could place among tied managers.</p>{% endif %}
       {% else %}<p>The opening squad will appear here when the worker publishes its first deadline selection.</p>{% endif %}
     </section>
@@ -30,7 +33,18 @@
           {% for player in line %}<li><span class="rs-xi-club">{{ player.team }}</span><strong>{{ player.name }}{% if player.captain %} (C){% elif player.vice %} (VC){% endif %}</strong>
           {% if week.settled %}<span>{{ player.points }} pts</span>{% endif %}</li>{% endfor %}</ul></div>{% endfor %}
       </div>
-      <p><strong>Bench order</strong> · {% for player in week.bench %}{{ player.name }}{% if week.settled %} ({{ player.points }}){% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}</p>
+      <div class="rs-team-bench">
+        <h3 id="bench-{{ week.gw }}">Bench order</h3>
+        <ol aria-labelledby="bench-{{ week.gw }}">
+          {% for player in week.bench %}
+          <li>
+            <span class="rs-bench-slot">{% if player.pos == 1 %}Goalkeeper{% else %}{{ forloop.counter0|ordinal }} sub{% endif %}</span>
+            <strong>{{ player.name }}</strong>
+            {% if week.settled %}<span class="rs-bench-points">{{ player.points }} pt{{ player.points|pluralize }}</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+      </div>
       <p><strong>{% if week.decision.chip == "freehit" %}Temporary transfers{% else %}Transfers{% endif %}</strong> · {% for out, incoming in week.moves %}{{ out }} → {{ incoming }}{% if not forloop.last %}, {% endif %}{% empty %}{% if week.gw == week.decision.start %}Opening squad{% else %}Rolled{% endif %}{% endfor %} · {{ week.decision.hit }} hit points · {{ week.decision.ft }} free transfer{{ week.decision.ft|pluralize }} next week</p>
       {% if week.settled %}<p><strong>Automatic substitutions</strong> · {% for out, incoming in week.subs %}{{ out }} → {{ incoming }}{% if not forloop.last %}, {% endif %}{% empty %}None{% endfor %} · Scoring captain {{ week.scoring_captain|default:"None" }}</p>
         <p>Same-start rank {{ week.same_start }} · Overall rank {{ week.overall }}</p>{% endif %}
@@ -39,10 +53,5 @@
       {% for item in week.comparisons %}<p>{{ item.label }} · {{ item.matches }}/11 matched · {{ item.points }} points</p>{% endfor %}</details>{% endif %}
       {% if week.scout_source %}<a href="{{ week.scout_source }}">Official Scout selection for GW{{ week.gw }}</a>{% endif %}
     </section>{% endfor %}
-    {% if latest %}<section class="rs-feed rs-wrap"><header class="rs-feed-heading"><h2>Four-match target</h2></header>
-      <p>Can we pick four players from the eventual best XI? Each week we test a selection built from 256 simulations of the fixtures and the players involved. We track its matches and points alongside the published XI, the fixture-adjusted XI and the Scout.</p>
-      <p>{{ paired_weeks }} comparable gameweek{{ paired_weeks|pluralize }} settled. The first review needs ten.</p>
-      {% if study %}<table><thead><tr><th>Selection</th><th>Weeks with 4+ matches</th><th>Average matches</th><th>Total points</th></tr></thead>
-      <tbody>{% for row in study %}<tr><th>{{ row.label }}</th><td>{{ row.success }}/{{ row.weeks }}</td><td>{{ row.mean|floatformat:2 }}</td><td>{{ row.points }}</td></tr>{% endfor %}</tbody></table>{% endif %}</section>{% endif %}
   </div>
 </c-layouts.base>
