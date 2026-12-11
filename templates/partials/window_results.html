@@ -40,13 +40,19 @@
             <tbody>{% for player in route.trail %}<tr><th scope="row">{{ player.name }}</th>{% for cell in player.weeks %}<td>{{ cell.fixtures }}<small>{{ cell.score|floatformat:1 }} · {{ cell.role }}</small></td>{% endfor %}</tr>{% endfor %}</tbody>
           </table></div>
         </details>{% endif %}
-        {% if route.active_week %}{% include "partials/edit_squad_link.html" with edit_week=route.active_week %}{% endif %}
-        {% if route.token or route.free_hit_token %}<form class="window-path-footer" method="post" action="{% url 'rivals:decisions.window.save' %}{% if query %}?{{ query }}{% endif %}">{% csrf_token %}
-          {% if edit_plan %}<input type="hidden" name="plan" value="{{ edit_plan.pk }}"><input type="hidden" name="revision" value="{{ edit_plan.fingerprint }}">{% endif %}
-          <input type="hidden" name="choice" value="{% firstof route.token route.free_hit_token %}">
-          {% for w in route.rows %}{% if w.chip == 'freehit' and w.gameweek in weeks %}<button class="app-secondary-button" formaction="{% url 'rivals:decisions.window.free_hit' w.gameweek %}{% if edit_query %}?{{ edit_query }}{% endif %}">Edit GW{{ w.gameweek }} Free Hit</button>{% endif %}{% endfor %}
-          {% if route.token %}<button class="app-secondary-button">{% if edit_plan or has_window_plan %}Save and use plan{% else %}Use this plan{% endif %}</button>{% endif %}
-        </form>{% endif %}
+        {% if route.active_week or route.token or route.free_hit_token %}
+          <footer class="window-path-footer">
+            {% if route.active_week %}{% include "partials/edit_squad_link.html" with edit_week=route.active_week %}{% endif %}
+            {% if route.token or route.free_hit_token %}
+              <form method="post" action="{% url 'rivals:decisions.window.save' %}{% if query %}?{{ query }}{% endif %}">{% csrf_token %}
+                {% if edit_plan %}<input type="hidden" name="plan" value="{{ edit_plan.pk }}"><input type="hidden" name="revision" value="{{ edit_plan.fingerprint }}">{% endif %}
+                <input type="hidden" name="choice" value="{% firstof route.token route.free_hit_token %}">
+                {% for w in route.rows %}{% if w.chip == 'freehit' and w.gameweek in weeks %}<button class="app-secondary-button" formaction="{% url 'rivals:decisions.window.free_hit' w.gameweek %}{% if edit_query %}?{{ edit_query }}{% endif %}">Edit GW{{ w.gameweek }} Free Hit</button>{% endif %}{% endfor %}
+                {% if route.token %}<button class="app-secondary-button">{% if edit_plan or has_window_plan %}Save and use plan{% else %}Use this plan{% endif %}</button>{% endif %}
+              </form>
+            {% endif %}
+          </footer>
+        {% endif %}
       </article>
     {% endfor %}
     <div class="window-reference">

@@ -1477,6 +1477,8 @@
 .window-scoring > summary { cursor: pointer; white-space: nowrap; }
 .window-scoring p { min-width: 11rem; max-width: 22rem; margin-top: 5px; }
 .window-path-footer { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding: 8px 16px; border-top: 1px solid var(--rule); }
+.window-path-footer > a { margin-inline-end: auto; }
+.window-path-footer > form { display: flex; flex-wrap: wrap; gap: inherit; justify-content: flex-end; }
 .free-hit-editor .window-scores { flex-wrap: wrap; margin-block: 16px; }
 .free-hit-editor select { display: block; width: 100%; min-width: 0; padding: 6px; border: 1px solid var(--rule); background: var(--surface); font-weight: 400; }
 .free-hit-editor td label { display: grid; min-height: 44px; min-width: 44px; place-items: center; }
