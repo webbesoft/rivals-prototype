@@ -10,7 +10,7 @@ from typing import TypedDict
 from django.core.cache import cache
 from django.utils import timezone
 
-from rivals.models import MiniLeagueTeam, TeamPlanningInput
+from rivals.models import MiniLeagueTeam, Player, TeamPlanningInput
 from rivals.services.chip_advice_service import chip_advice
 from rivals.services.fpl_api_service import FplApiService
 from rivals.services.gameweek_context_service import GameweekContextService
@@ -125,6 +125,7 @@ class DecisionEngine:
             for p in self.bootstrap.get("elements", [])
             if p.get("element_type") in POSITIONS
         }
+        self.restore_missing_prices()
         self.club_names = {
             t["id"]: t.get("short_name", t.get("name"))
             for t in self.bootstrap.get("teams", [])
@@ -202,6 +203,34 @@ class DecisionEngine:
                     (fixture, False)
                 )
         return self
+
+    def restore_missing_prices(self):
+        missing = {pid for pid, p in self.players.items() if not p.get("now_cost")}
+        if not missing:
+            return
+        season = self.context["season"]
+        # Squad history freezes the observed cost for each gameweek.
+        prices = {
+            pid: (cost, recorded)
+            for pid, cost, recorded in self.team.squad_histories.filter(
+                season=season,
+                gameweek__lte=self.context["scoring_gameweek"],
+                player_fpl_id__in=missing,
+                player_cost__gt=0,
+            )
+            .order_by("gameweek", "pk")
+            .values_list("player_fpl_id", "player_cost", "created_at")
+        }
+        catalogue = Player.objects.filter(
+            season=season, fpl_id__in=missing, now_cost__gt=0
+        )
+        for pid, cost, recorded in catalogue.values_list(
+            "fpl_id", "now_cost", "updated_at"
+        ):
+            if pid not in prices or recorded >= prices[pid][1]:
+                prices[pid] = (cost, recorded)
+        for pid, (price, _) in prices.items():
+            self.players[pid] = {**self.players[pid], "now_cost": price}
 
     def source_fingerprint(self):
         source_fields = (

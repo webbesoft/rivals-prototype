@@ -5,9 +5,15 @@ from django.db import transaction
 from django.utils import timezone
 
 from rivals.models import WindowSearch, SyncState, TeamPlanningInput
-from .saved_window import saved_squad_rows, selected_decision
+from .saved_window import against_hold, saved_squad_rows, selected_decision
 from .decision_engine import DecisionEngine, digest
-from .window_planner import CHIP_NAMES, FREE_HIT, VERSION, WindowPlanner
+from .window_planner import (
+    CHIP_NAMES,
+    FREE_HIT,
+    VERSION,
+    WindowPlanner,
+    window_sale_prices,
+)
 
 
 def search_key(frame, pin):
@@ -55,7 +61,7 @@ def saved_route(publication, active):
         if route := publication.result.get("saved"):
             return route, True, ""
         frame = publication.frame
-        unpriced = {p for p in frame["ids"] if str(p) not in frame["sales"]}
+        unpriced = set(frame["ids"]).difference(window_sale_prices(frame))
         for row in saved_squad_rows(active):
             week = row["gameweek"]
             if week not in frame["weeks"]:
@@ -68,9 +74,8 @@ def saved_route(publication, active):
                     return (
                         None,
                         True,
-                        f"The saved GW{week} transfer {seller} → {buyer} needs a "
-                        f"confirmed selling price for {seller}. Enter it under Plan "
-                        "settings in the next-deadline transfer editor.",
+                        f"The saved GW{week} transfer {seller} → {buyer} cannot be "
+                        f"priced because there is no price on record for {seller}.",
                     )
         return (
             None,
@@ -261,9 +266,10 @@ def compute_window(user_id, guard):
     }
 
 
-def compute_paths(frame, pin):
-    quick = WindowPlanner(frame)
-    reports = [quick.report(pin), WindowPlanner(frame, deep=True).report(pin)]
+def compute_paths(frame, pin, *, published_hold=None):
+    quick = WindowPlanner(frame, confirmed_only=not pin)
+    deep = WindowPlanner(frame, deep=True, confirmed_only=not pin)
+    reports = [quick.report(pin), deep.report(pin)]
     dates = [
         (chip, week, start, end)
         for chip, start, end in frame["chips"]
@@ -283,6 +289,13 @@ def compute_paths(frame, pin):
             result = merge_results(*reports, dates=dates)
             if personal:
                 result["personal"] = {**personal, "label": "Your Free Hit squad"}
+    if published_hold is not None:
+        result["baseline"] = published_hold
+        result["paths"] = [
+            against_hold(path, published_hold) for path in result["paths"]
+        ]
+        if personal := result.get("personal"):
+            result["personal"] = against_hold(personal, published_hold)
     return result
 
 
@@ -375,19 +388,10 @@ def merge_results(*reports, dates=()):
     if chase["rows"] != best["rows"] and (not alt or alt["rows"] != chase["rows"]):
         choices.append(("Chase alternative", chase))
 
-    def rebase(label, p):
-        return {
-            **p,
-            "label": label,
-            "gain": p["total"] - baseline["total"],
-            "rows": [
-                {**r, "gain": r["points"] - b["points"]}
-                for r, b in zip(p["rows"], baseline["rows"], strict=True)
-            ],
-        }
-
     return {
         "baseline": baseline,
-        "paths": [rebase(label, p) for label, p in choices],
+        "paths": [
+            {**against_hold(p, baseline), "label": label} for label, p in choices
+        ],
         "timings": timings,
     }

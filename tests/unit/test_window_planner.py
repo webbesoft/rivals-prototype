@@ -453,6 +453,7 @@ def test_worker_publication_pin_save_and_stale_inputs(
         )
         saved = DecisionRecord.objects.get()
         assert saved.snapshot["window"]["total"] == pinned.context["routes"][0]["total"]
+        assert saved.snapshot["window"]["gain"] == pinned.context["routes"][0]["gain"]
         DecisionRecord.objects.filter(pk=saved.pk).update(status="skipped")
         again = client.post(reverse("rivals:decisions.window.save"), {"choice": token})
         saved.refresh_from_db()
@@ -545,7 +546,7 @@ def test_edit_future_free_hit_preview_save_and_reopen(
         team=manager.team,
         season="2026/27",
         gameweek=11,
-        selling_prices={str(p): 50 for p in range(2, 16)},
+        selling_prices={str(p): 50 for p in range(2, 16) if p != 13},
     )
     login(client, manager)
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
@@ -580,10 +581,10 @@ def test_edit_future_free_hit_preview_save_and_reopen(
         editor = client.post(url, {"choice": choice})
         assert editor.status_code == 200 and b"Edit Free Hit" in editor.content
         form = editor.context["form"]
-        assert form.remaining == 0.5 and form.fields["player_1"].disabled
+        assert form.remaining == 0.5 and not form.fields["player_1"].disabled
         assert form.initial["captain"] == route["rows"][1]["captain"]
         assert form.initial["starters"] == route["rows"][1]["xi"]
-        assert b"selling price unconfirmed" in editor.content
+        assert not form.fields["player_13"].disabled
 
         data = {f"player_{p}": p for p in permanent}
         data.update(
@@ -866,18 +867,10 @@ def test_legacy_saved_plan_and_worker_update_use_same_deadlines(
     from rivals.views.decision_views import activate_record
     from rivals.tasks import refresh_resource
     from django.core import signing
-    from rivals.models import TeamPlanningInput
 
     login(client, manager)
     url = reverse("rivals:decisions.window")
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
-        TeamPlanningInput.objects.create(
-            user=manager,
-            team=manager.team,
-            season="2026/27",
-            gameweek=11,
-            selling_prices={"8": 50},
-        )
         decision = DecisionRecord.objects.create(
             user=manager,
             team=manager.team,
@@ -894,7 +887,8 @@ def test_legacy_saved_plan_and_worker_update_use_same_deadlines(
         base = published(manager)
         assert base.result["saved_id"] == decision.pk
         assert not base.result["saved"]["rows"][0]["moves"]
-        assert base.result["saved"]["rows"][1]["moves"][0]["in"] == 18
+        saved_move = base.result["saved"]["rows"][1]["moves"][0]
+        assert saved_move["in"] == 18 and saved_move["estimated_sale"] == 5.0
         decision.snapshot["window"] = base.result["saved"]
         decision.save()
         compute_window(manager.pk, lambda: None)
@@ -1096,7 +1090,7 @@ def test_large_free_hit_pool_can_replace_an_owned_defender_to_fit_both_keepers()
         f["players"][str(pid)] = {**f["players"]["16"], "club": pid}
     f["players"]["17"]["price"] = 51
     f["sales"] = {"3": 50}
-    solver = WindowPlanner(f)
+    solver = WindowPlanner(f, confirmed_only=True)
     expected = tuple(sorted(set(f["ids"]) - {3} | {17}))
     assert expected in solver.free_hit_candidates(0, ())
     # A shortlist miss must still reach the legal, affordable fallback.
@@ -1107,7 +1101,7 @@ def test_large_free_hit_pool_can_replace_an_owned_defender_to_fit_both_keepers()
         )
     # All four at the same club are now locked until a sale price is supplied.
     f["sales"] = {}
-    solver = WindowPlanner(f)
+    solver = WindowPlanner(f, confirmed_only=True)
     assert solver.free_hit(solver.root.squad, solver.root.discounts, 1, 0) is None
 
 
@@ -1268,7 +1262,13 @@ def test_window_comparison_warns_when_no_plan_fits_and_survives_refresh(
     f = frame((15,))
     f.update(season="2026/27")
     del f["sales"]["10"]
+    f["players"]["10"]["price"] = 55
     f["players"]["16"]["price"] = 55
+    f["players"]["8"]["price"] = 60
+    f["players"]["10"]["scores"] = [0]
+    f["players"]["9"]["scores"] = [50]
+    f["players"]["16"]["scores"] = [50]
+    f["chips"] = [[FREE_HIT, 15, 15]]
     f["players"]["9"]["price"] = f["sales"]["9"] = 60
     base = WindowSearch.objects.create(
         user=manager,
@@ -1310,16 +1310,17 @@ def test_window_comparison_warns_when_no_plan_fits_and_survives_refresh(
     )
 
     params["out"] = "10"
-    missing_price = client.get(url, params)
-    row = WindowSearch.objects.get(pin=missing_price.context["pin"])
+    pending = client.get(url, params)
+    row = WindowSearch.objects.get(pin=pending.context["pin"])
     deepen_window_search.now(row.pk, base.pk)
-    missing_price = client.get(url, params)
-    assert missing_price.context["no_match"]
-    assert "Confirm P10’s selling price" in missing_price.content.decode()
-    assert (
-        f"{reverse('rivals:decisions.workspace')}?editor=1"
-        in missing_price.content.decode()
-    )
+    estimated = client.get(url, params)
+    assert not estimated.context["no_match"]
+    row.refresh_from_db()
+    assert row.result["baseline"] == base.result["baseline"]
+    week = estimated.context["routes"][0]["rows"][0]
+    assert 16 in week["ids"] and 10 not in week["ids"]
+    assert week["bank"] == 0
+    assert "Estimated sale £5.5m" in estimated.content.decode()
 
     params["out"] = "9"
     valid = client.get(url, params)
@@ -1361,6 +1362,8 @@ def test_window_explains_a_missing_saved_sale_alongside_a_valid_edit(manager, cl
     )
 
     del f["sales"]["8"]
+    assert WindowPlanner(f).replay(route["rows"]) is not None
+    f["players"]["8"]["price"] = 0
     assert WindowPlanner(f).replay(route["rows"]) is None
     base = WindowSearch.objects.create(
         user=manager,
@@ -1387,7 +1390,7 @@ def test_window_explains_a_missing_saved_sale_alongside_a_valid_edit(manager, cl
     assert "Your choices" == compared.context["routes"][0]["label"]
     assert compared.context["routes"][0]["token"]
     assert (
-        "The saved GW15 transfer Rogers → Barnes needs a confirmed selling price for Rogers."
+        "The saved GW15 transfer Rogers → Barnes cannot be priced because there is no price on record for Rogers."
         in compared.content.decode()
     )
     assert b"no longer fits" not in compared.content
@@ -1482,7 +1485,7 @@ def test_changed_gw12_budget_hands_off_to_a_fresh_worker(manager, api, current_h
             assert queue_window(manager.pk, manager.team_id)
 
 
-def test_window_requires_a_confirmed_sale_and_rechecks_revision_at_publication(
+def test_window_reprices_estimated_sales_and_rechecks_revision_at_publication(
     client, manager, api, current_history
 ):
     from datetime import timedelta
@@ -1491,23 +1494,24 @@ def test_window_requires_a_confirmed_sale_and_rechecks_revision_at_publication(
     from tests.unit.test_decision_engine import initial_payload
 
     login(client, manager)
+    api.fetch_bootstrap_static.return_value["elements"][7]["now_cost"] = 54
     url = reverse("rivals:decisions.workspace")
     with patch("rivals.services.decision_engine.FplApiService", return_value=api):
         compute_window(manager.pk, lambda: None)
         first = published(manager)
         assert first.frame["sales"] == {}
         solver = WindowPlanner(first.frame)
-        assert not solver.transfer(solver.root, [(8, 18)])
+        assert solver.transfer(solver.root, [(8, 18)]).bank == 9
 
         form = client.get(url).context["form"]
         payload = initial_payload(form)
         assert (
             not payload["sell_7"]
-            and form.fields["sell_7"].widget.attrs["placeholder"] == "5.0"
+            and form.fields["sell_7"].widget.attrs["placeholder"] == "5.4"
         )
-        client.post(url, {**payload, "sell_7": "5.0"})
+        client.post(url, {**payload, "sell_7": "5.4"})
         inputs = TeamPlanningInput.objects.get(user=manager, gameweek=11)
-        assert inputs.selling_prices == {"8": 50}
+        assert inputs.selling_prices == {"8": 54}
 
         def edit_before_publish():
             TeamPlanningInput.objects.filter(pk=inputs.pk).update(
@@ -1518,9 +1522,47 @@ def test_window_requires_a_confirmed_sale_and_rechecks_revision_at_publication(
         assert published(manager).pk == first.pk
         compute_window(manager.pk, lambda: None)
         latest = published(manager)
-        assert latest.frame["sales"] == {"8": 50} and latest.frame["bank"] == 15
+        assert latest.frame["sales"] == {"8": 54} and latest.frame["bank"] == 15
         solver = WindowPlanner(latest.frame)
-        assert solver.transfer(solver.root, [(8, 18)]).bank == 10
+        assert solver.transfer(solver.root, [(8, 18)]).bank == 14
+
+
+def test_missing_market_quotes_use_the_latest_recorded_price_in_the_season(
+    manager, api
+):
+    from datetime import timedelta
+    from rivals.models import Player
+    from rivals.services.decision_engine import DecisionEngine
+    from rivals.services.window_planner import freeze_window
+    from tests.unit.test_decision_engine import NOW
+
+    elements = api.fetch_bootstrap_static.return_value["elements"]
+    for pid in (8, 9, 10, 16):
+        elements[pid - 1]["now_cost"] = None
+    for pid in (8, 9):
+        player = Player.objects.create(
+            fpl_id=pid,
+            season="2026/27",
+            web_name=f"P{pid}",
+            element_type=3,
+            now_cost=54,
+        )
+        recorded = NOW + timedelta(minutes=1 if pid == 8 else -1)
+        Player.objects.filter(pk=player.pk).update(updated_at=recorded)
+    Player.objects.create(
+        fpl_id=10,
+        season="2025/26",
+        web_name="Previous season",
+        element_type=3,
+        now_cost=89,
+    )
+
+    frame = freeze_window(DecisionEngine(manager, api).load())
+    solver = WindowPlanner(frame)
+    assert frame["sales"] == {}
+    assert [solver.sale[pid] for pid in (8, 9, 10)] == [54, 50, 50]
+    assert solver.transfer(solver.root, [(8, 18)]).bank == 9
+    assert not frame["players"]["16"]["buy"]
 
 
 def test_edit_between_publication_and_success_requests_refresh(

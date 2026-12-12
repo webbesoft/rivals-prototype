@@ -13,7 +13,22 @@ BOOST = "bboost"
 FREE_HIT = "freehit"
 CHIP_NAMES = {BOOST: "Bench Boost", FREE_HIT: "Free Hit", "": ""}
 FREE_HIT_MARGIN = 0.5
-VERSION = 5
+VERSION = 6
+
+
+def window_sale_prices(frame, *, confirmed_only=False):
+    """Price a manual plan from its FPL snapshot, preserving known sale proceeds."""
+    sales = {
+        int(pid): price for pid, price in frame["sales"].items() if price is not None
+    }
+    if not confirmed_only:
+        players = frame["players"]
+        for pid in set(frame["ids"]).difference(sales):
+            player = players.get(pid) or players[str(pid)]
+            market = player.get("price") or 0
+            if market > 0:
+                sales[pid] = market
+    return sales
 
 
 def freeze_window(engine):
@@ -24,13 +39,16 @@ def freeze_window(engine):
     rival = engine.rival_context(data, engine.evaluate(engine.ids)) or {}
     players = {}
     for pid, p in engine.players.items():
+        market = p.get("now_cost") or 0
         players[str(pid)] = {
             "name": engine.name(pid),
             "pos": p["element_type"],
             "club": p["team"],
-            "price": p.get("now_cost", 0),
+            "price": market,
             "risk": engine.risk[pid],
-            "buy": not p.get("removed") and p.get("status", "a") in ("a", "d"),
+            "buy": market > 0
+            and not p.get("removed")
+            and p.get("status", "a") in ("a", "d"),
             "scores": [engine.projections[pid][w] for w in engine.weeks],
             "fixtures": [f["opponents"] for f in engine.player_fixtures[pid]],
         }
@@ -107,7 +125,7 @@ class Path:
 
 
 class WindowPlanner:
-    def __init__(self, frame, *, deep=False):
+    def __init__(self, frame, *, deep=False, confirmed_only=False):
         self.frame = frame
         self.players = {int(k): v for k, v in frame["players"].items()}
         self.weeks = frame["weeks"]
@@ -121,7 +139,7 @@ class WindowPlanner:
             for pos in SQUAD_SHAPE
         }
         self.price = {pid: p["price"] for pid, p in self.players.items()}
-        self.sale = {int(k): v for k, v in frame["sales"].items()}
+        self.sale = window_sale_prices(frame, confirmed_only=confirmed_only)
         squad = tuple(sorted(frame["ids"]))
         self.unknown_sales = set(squad).difference(self.sale)
         self.root = Path(
@@ -722,7 +740,9 @@ class WindowPlanner:
         if len(ids) != 15 or len(set(ids)) != 15:
             raise ValueError("Choose 15 different players.")
         if not self.unknown_sales.issubset(ids):
-            raise ValueError("Keep players whose selling prices are unconfirmed.")
+            raise ValueError(
+                "Keep players with no selling price available for this plan."
+            )
         if any(
             p not in self.players
             or (p not in path.squad and not self.players[p]["buy"])
@@ -819,16 +839,23 @@ class WindowPlanner:
 
     def describe(self, path, baseline):
         rows = []
+        estimated_sales = (
+            self.sale.keys()
+            - window_sale_prices(self.frame, confirmed_only=True).keys()
+        )
         for i, (r, base) in enumerate(zip(path.rows, baseline.rows, strict=True)):
-            moves = [
-                {
+            moves = []
+            for a, b in r.moves:
+                move = {
                     "out": a,
                     "in": b,
                     "out_name": self.players[a]["name"],
                     "in_name": self.players[b]["name"],
                 }
-                for a, b in r.moves
-            ]
+                if a in estimated_sales:
+                    move["estimated_sale"] = self.sale[a] / 10
+                    estimated_sales.remove(a)
+                moves.append(move)
             rows.append(
                 {
                     "gameweek": self.weeks[i],

@@ -12,7 +12,13 @@ from core.rate_limits import rate_limit
 from rivals.forms import FreeHitForm
 from rivals.models import DecisionRecord, WindowSearch, SyncState
 from rivals.services.decision_engine import DecisionEngine, DecisionUnavailable, digest
-from rivals.services.window_planner import BOOST, FREE_HIT, WindowPlanner, freeze_window
+from rivals.services.window_planner import (
+    BOOST,
+    FREE_HIT,
+    WindowPlanner,
+    freeze_window,
+    window_sale_prices,
+)
 from rivals.services.window_results import (
     current_publications,
     published,
@@ -312,7 +318,7 @@ def window_context(request):
         no_match
         and pin.get("move") == "buy"
         and (out := pin.get("out"))
-        and str(out) not in frame["sales"]
+        and out not in window_sale_prices(frame)
     ):
         unpriced_sale = frame["players"][str(out)]["name"]
     return {

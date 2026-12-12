@@ -149,6 +149,10 @@ class PlanningDefaults:
         record = next(
             (record for record in self.records if record.gameweek == self.target), None
         )
+        if not current:
+            if record and str(pid) in record.selling_prices:
+                return int(record.selling_prices[str(pid)])
+            return None if exact else 0
         if record and str(pid) in record.selling_prices:
             price = int(record.selling_prices[str(pid)])
             old_market = record.selling_price_markets.get(str(pid))

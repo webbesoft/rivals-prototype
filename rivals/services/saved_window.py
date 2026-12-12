@@ -167,6 +167,17 @@ def scheduled_path(report, option):
     return {"rows": rows, "total": sum(row["points"] for row in rows), "hits": 0}
 
 
+def against_hold(route, baseline):
+    return {
+        **route,
+        "gain": route["total"] - baseline["total"],
+        "rows": [
+            {**w, "gain": w["points"] - b["points"]}
+            for w, b in zip(route["rows"], baseline["rows"], strict=True)
+        ],
+    }
+
+
 @transaction.atomic
 def save_path(user, frame, route, baseline, fingerprint, model, inputs, *, resume=None):
     deadline = parse_datetime(frame["deadline"])
@@ -216,14 +227,7 @@ def save_path(user, frame, route, baseline, fingerprint, model, inputs, *, resum
             user=user, team_id=user.team_id, season=season, gameweek=start
         )
     # A continued path can come from a different search pass than the published hold.
-    route = {
-        **route,
-        "gain": route["total"] - baseline["total"],
-        "rows": [
-            {**w, "gain": w["points"] - b["points"]}
-            for w, b in zip(route["rows"], baseline["rows"], strict=True)
-        ],
-    }
+    route = against_hold(route, baseline)
     rows = [*history, *route["rows"]]
     past_baseline = [
         w

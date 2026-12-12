@@ -14,13 +14,13 @@
       <div><dt>GW{{ week }} points</dt><dd>{{ points|floatformat:2 }}</dd></div>
       {% if form.is_bound %}<div><dt>Change from original XI</dt><dd>{{ difference|stringformat:"+.2f" }}</dd></div>{% endif %}
       <div><dt>GW{{ weeks.0 }}–{{ weeks|last }} points</dt><dd>{{ total|floatformat:1 }}</dd></div>
-      <div><dt>Free Hit budget left</dt><dd>£{{ form.remaining|floatformat:1 }}m</dd></div>
+      <div><dt>Estimated Free Hit budget left</dt><dd>£{{ form.remaining|floatformat:1 }}m</dd></div>
     </dl>{% endif %}
     <div class="window-scroll" role="region" aria-label="Free Hit squad" tabindex="0"><table class="window-table">
       <thead><tr><th scope="col">Player</th><th scope="col">Start</th><th scope="col">Captain</th></tr></thead>
       <tbody>{% for player,start,captain in form.slots %}
         <tr><th scope="row"><label for="{{ player.id_for_label }}">{{ player.label }}</label>
-          {{ player }}{{ player.errors }}{% if player.field.disabled %}<small>Keep · selling price unconfirmed</small>{% endif %}
+          {{ player }}{{ player.errors }}{% if player.field.disabled %}<small>Keep · no price on record</small>{% endif %}
         </th>
         <td><label>{{ start.tag }}<span class="rv-sr-only">Start the player in the {{ player.label }} slot</span></label></td>
         <td><label>{{ captain.tag }}<span class="rv-sr-only">Captain the player in the {{ player.label }} slot</span></label></td></tr>

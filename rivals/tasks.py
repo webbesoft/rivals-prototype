@@ -585,7 +585,9 @@ def deepen_window_search(search_id, publication_id=None):
     ).first()
     if not publication or search_key(publication.frame, row.pin) != row.fingerprint:
         return
-    result = compute_paths(publication.frame, row.pin)
+    result = compute_paths(
+        publication.frame, row.pin, published_hold=publication.result["baseline"]
+    )
     WindowSearch.objects.filter(
         pk=row.pk, complete=False, deadline__gt=timezone.now()
     ).update(complete=True, result=result, prepared_at=timezone.now())
