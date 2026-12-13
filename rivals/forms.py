@@ -498,7 +498,8 @@ class DecisionInputForm(PlanningInputForm):
             if price is not None and pid in engine.players:
                 tenths = int(price * 10)
                 if tenths != baseline["sales"].get(str(pid)):
-                    if tenths > engine.players[pid].get("now_cost", 0):
+                    market = engine.defaults_service.current_market_price(pid)
+                    if market is not None and tenths > market:
                         self.add_error(
                             f"sell_{index}",
                             "Enter the FPL selling price. It must be at or below the purchase price.",

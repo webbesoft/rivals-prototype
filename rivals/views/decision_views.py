@@ -307,12 +307,14 @@ def financial_defaults(engine, data):
     markets = dict(record.selling_price_markets) if record else {}
     for pid, price in data["price_overrides"].items():
         prices[pid] = price
-        markets[pid] = engine.players[int(pid)]["now_cost"]
+        markets[pid] = engine.defaults_service.current_market_price(int(pid))
     result["selling_prices"] = {
         pid: price for pid, price in prices.items() if int(pid) in data["ids"]
     }
     result["selling_price_markets"] = {
-        pid: value for pid, value in markets.items() if pid in result["selling_prices"]
+        pid: value
+        for pid, value in markets.items()
+        if pid in result["selling_prices"] and value is not None
     }
     return result
 

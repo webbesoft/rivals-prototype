@@ -229,8 +229,12 @@ class DecisionEngine:
         ):
             if pid not in prices or recorded >= prices[pid][1]:
                 prices[pid] = (cost, recorded)
-        for pid, (price, _) in prices.items():
-            self.players[pid] = {**self.players[pid], "now_cost": price}
+        for pid, (price, recorded) in prices.items():
+            self.players[pid] = {
+                **self.players[pid],
+                "now_cost": price,
+                "restored_price_at": recorded,
+            }
 
     def source_fingerprint(self):
         source_fields = (

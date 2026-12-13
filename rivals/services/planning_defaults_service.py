@@ -139,6 +139,12 @@ class PlanningDefaults:
                 pass
         return None
 
+    def current_market_price(self, pid):
+        player = self.players[pid]
+        if "restored_price_at" not in player:
+            return player.get("now_cost") or None
+        return None
+
     def selling_price(self, pid, *, exact=False):
         player = self.players[pid]
         current = int(player.get("now_cost") or 0)
@@ -149,12 +155,11 @@ class PlanningDefaults:
         record = next(
             (record for record in self.records if record.gameweek == self.target), None
         )
-        if not current:
-            if record and str(pid) in record.selling_prices:
-                return int(record.selling_prices[str(pid)])
-            return None if exact else 0
+        quote = self.current_market_price(pid)
         if record and str(pid) in record.selling_prices:
             price = int(record.selling_prices[str(pid)])
+            if quote is None:
+                return price
             old_market = record.selling_price_markets.get(str(pid))
             if old_market is None:
                 if 0 <= price <= current:
@@ -167,6 +172,8 @@ class PlanningDefaults:
                 high = low + 1 if price < old_market else max(current, old_market)
                 if not exact or sale(low) == sale(high):
                     return sale(low)
+        if exact and quote is None:
+            return None
         for transfer in reversed(self.transfers):
             history = self.history.get(transfer.gameweek)
             if history and history.chip_name == "freehit":

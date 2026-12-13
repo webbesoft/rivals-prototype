@@ -1663,6 +1663,71 @@ def test_price_drop_invalidates_a_previously_confirmed_selling_price(manager, ap
     assert not route["unknown"]
 
 
+@pytest.mark.django_db
+def test_only_a_current_market_quote_can_reprice_a_recorded_sale(manager, api):
+    manager.team.squad_histories.filter(player_fpl_id=8).update(
+        player_cost=50, created_at=NOW - timedelta(days=2)
+    )
+    TeamPlanningInput.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=11,
+        selling_prices={"8": 56},
+        selling_price_markets={"8": 58},
+    )
+    player = api.fetch_bootstrap_static.return_value["elements"][7]
+    player["now_cost"] = None
+    engine = DecisionEngine(manager, api).load()
+    assert engine.inputs()["confirmed_sales"]["8"] == 56
+
+    player["now_cost"] = 60
+    assert engine.load().inputs()["confirmed_sales"]["8"] == 57
+
+
+@pytest.mark.django_db
+def test_restored_market_quote_only_estimates_sale_from_acquisition_cost(manager, api):
+    Transfer.objects.create(
+        team=manager.team,
+        season="2026/27",
+        gameweek=8,
+        player_in_fpl_id=8,
+        player_in_cost=46,
+    )
+    player = api.fetch_bootstrap_static.return_value["elements"][7]
+    player["now_cost"] = None
+    engine = DecisionEngine(manager, api).load()
+    inputs = engine.inputs()
+    assert inputs["sales"]["8"] == 48
+    assert "8" not in inputs["confirmed_sales"]
+
+    player["now_cost"] = 50
+    assert engine.load().inputs()["confirmed_sales"]["8"] == 48
+
+
+@pytest.mark.django_db
+def test_sale_edit_with_a_missing_quote_does_not_record_a_market_price(manager, api):
+    record = TeamPlanningInput.objects.create(
+        user=manager,
+        team=manager.team,
+        season="2026/27",
+        gameweek=11,
+        selling_prices={"8": 49},
+        selling_price_markets={"8": 50},
+    )
+    api.fetch_bootstrap_static.return_value["elements"][7]["now_cost"] = None
+    client = Client()
+    client.force_login(manager)
+    url = reverse("rivals:decisions.workspace")
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        form = client.get(url).context["form"]
+        response = client.post(url, {**initial_payload(form), "sell_7": "5.6"})
+    assert not response.context["form"].errors
+    record.refresh_from_db()
+    assert record.selling_prices == {"8": 56}
+    assert "8" not in record.selling_price_markets
+
+
 def defaults_for(manager, api, target=11):
     from rivals.services.planning_defaults_service import PlanningDefaults
 
