@@ -14,12 +14,13 @@ from rivals.models import (
     TrackedTeam,
     UserMiniLeague,
     SeasonRankGoal,
+    SquadHistory,
     SyncState,
     TeamPlanningInput,
 )
 from rivals.services.decision_engine import DecisionEngine
 from rivals.services.transfer_evidence import comparison
-from rivals.services.weekly_briefing import player_review, explain_gap
+from rivals.services.weekly_briefing import player_review, explain_gap, weekly_reviews
 from tests.unit.test_decision_engine import api, isolated, manager, NOW, form_data
 
 
@@ -189,6 +190,68 @@ def test_target_and_weekly_review(client, manager, api):
     previous = client.get(reverse("rivals:dashboard"), {"week": 9})
     assert previous.context["brief"]["final"] and previous.context["brief"]["week"] == 9
     assert previous.context["brief"]["leagues"][0][1].rank_change == 2
+
+
+def test_weekly_review_uses_newer_live_points_for_provisional_picks(manager):
+    team = manager.team
+    week = dict(team=team, season="2026/27", gameweek=16)
+    GameweekData.objects.create(**week, points=81, bench_points=19)
+    positions = [1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 1, 3, 2, 2]
+    points = [6, 14, 6, 10, 2, 2, 8, 3, 2, 2, 13, 0, 16, 0, 3]
+    SquadHistory.objects.bulk_create(
+        [
+            SquadHistory(
+                **week,
+                position=i,
+                player_fpl_id=i,
+                element_type=pos,
+                player_cost=50,
+                player_name={2: "De Cuyper", 5: "Gibbs-White", 13: "Gomez"}.get(
+                    i, str(i)
+                ),
+                multiplier=2 if i == 11 else int(i <= 11),
+                gameweek_points=0 if i in (2, 13, 15) else points[i - 1],
+                gameweek_minutes=0 if i in (2, 13, 14, 15) else 90,
+            )
+            for i, pos in enumerate(positions, 1)
+        ]
+    )
+    picks = SquadHistory.objects.filter(**week)
+    picks.update(updated_at=NOW - timedelta(days=3))
+
+    def overview():
+        return weekly_reviews([team], "2026/27", 16, [])[0]
+
+    pending = overview()
+    assert pending["net"] == 81 and not pending["complete"]
+    assert "bench_note" not in pending and "armband_gain" not in pending
+
+    live = FplSnapshot.objects.create(
+        key="live:2026/27:16",
+        updated_at=NOW,
+        expires_at=NOW + timedelta(minutes=2),
+        payload={
+            "elements": [
+                {
+                    "id": i,
+                    "stats": {"total_points": score, "minutes": 90 if i != 14 else 0},
+                }
+                for i, score in enumerate(points, 1)
+            ]
+        },
+    )
+    review = overview()
+    assert review["swap"] == ("Gomez", "Gibbs-White", 14, 1)
+    assert review["contributors"][1] == ("De Cuyper", 14)
+    assert review["armband_gain"] == 1
+    assert sum(score for _, score in review["scores"].values()) == 81
+    assert picks.get(position=13).gameweek_points == 0
+
+    # The starting XI can already match the total while the bench is still stale.
+    picks.filter(position=2).update(gameweek_points=14, gameweek_minutes=86)
+    del live.payload["elements"][12]["stats"]["minutes"]
+    live.save()
+    assert not overview()["complete"]
 
 
 def test_shared_captain_hits_and_bench_review():

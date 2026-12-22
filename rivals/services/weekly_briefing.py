@@ -79,6 +79,33 @@ def player_review(rows):
     return review
 
 
+def review_picks(rows, score, history, live, stats):
+    if not rows or any(r.points_final for r in rows):
+        return player_review(rows)
+
+    # The queued squad refresh runs after rendering. Never mix partial live scores.
+    updated = max(r.updated_at for r in rows)
+    if (
+        live
+        and live.updated_at > updated
+        and all(r.player_fpl_id in stats for r in rows)
+    ):
+        for row in rows:
+            player = stats[row.player_fpl_id]
+            row.gameweek_points = player["total_points"]
+            row.gameweek_minutes = player["minutes"]
+        updated = live.updated_at
+
+    if len(rows) == 15 and all(r.gameweek_points is not None for r in rows):
+        gross = sum(r.gameweek_points * r.multiplier for r in rows)
+        bench = sum(r.gameweek_points for r in rows if not r.multiplier)
+        if (score is not None and gross != score) or (
+            history and history.updated_at >= updated and bench != history.bench_points
+        ):
+            return player_review([])
+    return player_review(rows)
+
+
 def weekly_reviews(teams, season, week, league_ids):
     ids = [t.pk for t in teams]
     histories = {
@@ -92,6 +119,17 @@ def weekly_reviews(teams, season, week, league_ids):
         team_id__in=ids, season=season, gameweek=week
     ).order_by("position"):
         picks[r.team_id].append(r)
+    live = None
+    if any(not r.points_final for squad in picks.values() for r in squad):
+        live = FplSnapshot.objects.filter(
+            key=f"live:{season}:{week}", expires_at__gt=timezone.now()
+        ).first()
+    stats = {
+        p["id"]: p["stats"]
+        for p in (live.payload.get("elements", []) if live else [])
+        if p.get("stats", {}).get("total_points") is not None
+        and p["stats"].get("minutes") is not None
+    }
     ranks = defaultdict(list)
     for r in (
         LeagueRankSnapshot.objects.filter(
@@ -144,7 +182,7 @@ def weekly_reviews(teams, season, week, league_ids):
         )
         reviews.append(
             {
-                **player_review(picks[team.pk]),
+                **review_picks(picks[team.pk], score, current, live, stats),
                 "team": team,
                 "week": week,
                 "history": current,
