@@ -486,6 +486,53 @@ def test_deadline_comparison_uses_same_frozen_candidates_and_checked_labels():
 
 
 @pytest.mark.django_db
+def test_deadline_command_compares_minutes_and_defence_on_checked_candidates():
+    f = frame()
+    scores = predict(freeze(f))["11"]["scores"]
+    scores["club-minutes"] = dict.fromkeys(scores[REFERENCE], 2)
+    scores["set-pieces"] = dict.fromkeys(scores[REFERENCE], 5)
+    scores["defensive-contribution"] = dict.fromkeys(scores[REFERENCE], 6)
+    args = {"season": f["season"], "gameweek": 11}
+    record = GameweekForecast.objects.create(
+        **args,
+        version=VERSION,
+        captured_at=NOW,
+        deadline=NOW + timedelta(days=1),
+        inputs={
+            **f,
+            "provenance": "worker-pre-deadline",
+            "promotion_policy": {"primary_top_k": 4},
+        },
+        predictions=worker.pack({"11": {"scores": scores}}),
+        selections={},
+    )
+
+    def report():
+        out = StringIO()
+        call_command("report_forecasts", experiment_version=VERSION, stdout=out, **args)
+        return json.loads(out.getvalue()).get("tuning_diagnostics", {})
+
+    assert not report()
+    ForecastObservation.objects.create(
+        season=f["season"],
+        kind="results",
+        identity="11",
+        observed_at=NOW,
+        data={"actual": dict.fromkeys(scores[REFERENCE], 3)},
+    )
+    name = "club-minutes-with-defensive-contribution"
+    tuned = report()
+    assert (
+        tuned[name]["ids"] == tuned["equal-weight-v12-and-uncalibrated-combined"]["ids"]
+    )
+    assert tuned[name]["rmse"] == 0
+    del scores["set-pieces"][str(tuned[name]["ids"][0])]
+    record.predictions = worker.pack({"11": {"scores": scores}})
+    record.save(update_fields=["predictions"])
+    assert name not in report()
+
+
+@pytest.mark.django_db
 def test_deadline_command_reports_invalid_arguments_and_records():
     from django.core.management.base import CommandError
 

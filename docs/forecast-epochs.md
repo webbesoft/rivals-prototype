@@ -89,3 +89,57 @@ The 4 December 15:15 UTC study capture preceded the 5 December 11:00 UTC deadlin
 The frozen combined XI scored 56 with Rudoni captain (8). V12 scored 38 with Haaland captain (6). Both underestimated Calvert-Lewin’s 13, projecting 6.17 and 4.72 respectively. Tavernier was overestimated by combined in both weeks, with 9.2 predicted versus 1 in GW13 and 7.1 versus 2 in GW14.
 
 For GW15 onward, track the existing forecast without attacker calibration and a fixed 50/50 blend of that forecast and v12 on the same candidates. The blend can be reconstructed from the two frozen inputs. GW13 and GW14 informed this choice and count only as exploratory evidence for the blend. The single-deadline study report now outputs both comparisons whenever checked points and both frozen forecasts are available. The registered challenger and ten-week promotion gate retain their original definitions.
+
+## GW15 and GW16 review · 22 December 2026
+
+**Keep Decision v12 live.** It beat combined and the previously proposed 50/50 blend on player RMSE in both weeks. The strongest lead for a new trial is to keep the club minutes and defensive contribution estimates while dropping the set-piece and assist adjustments and the simulated bonus.
+
+The deployed study froze its forecasts at 13:28 UTC on 12 December and 10:57 UTC on 19 December, before the respective deadlines. [GW15 scores](https://fantasy.premierleague.com/api/event/15/live/) agreed with the saved final scores. All ten GW16 matches had finished, but [FPL event status](https://fantasy.premierleague.com/api/bootstrap-static/) still showed both finalisation flags as false at 09:28 UTC on 22 December. **[GW16 scores](https://fantasy.premierleague.com/api/event/16/live/) and all totals including them are provisional.** No live labels were written to the study.
+
+### Player error and selection returns
+
+The [player-level CSV](forecast-gw15-16-2026-27.csv) contains everyone in either v12's or combined's top 40 each week. RMSE measures error in FPL points and penalises large misses more heavily. Lower is better. The pooled column uses all 109 player scores. XI points use each model's own legal picks from the full pool, including a second copy of the captain's score.
+
+| Forecast | GW15 RMSE (57) | GW16 RMSE (52) | Pooled RMSE | GW15 XI | GW16 XI |
+|---|---:|---:|---:|---:|---:|
+| Decision v12 | 4.048 | 4.077 | 4.062 | 51 | 96 |
+| Combined | 4.355 | 4.336 | 4.346 | 43 | 60 |
+| Combined without attacker calibration | 4.352 | 4.315 | 4.334 | 43 | 68 |
+| 50/50 blend | 4.145 | 4.136 | 4.141 | 46 | 66 |
+| Team xG | 4.018 | 4.026 | 4.021 | 56 | 82 |
+| Club minutes with defensive contribution, exploratory | 4.019 | 4.009 | 4.014 | 52 | 97 |
+| Market | 4.304 | 4.271 | 4.289 | 37 | 76 |
+| Decision v11 | 4.083 | 4.102 | 4.092 | 51 | 95 |
+| Heuristic | 4.213 | 3.961 | 4.095 | 49 | 71 |
+| Season points per game | 3.942 | 4.022 | 3.980 | 25 | 62 |
+| Form | 4.529 | 4.084 | 4.322 | 48 | 72 |
+| FPL ep_next | 4.529 | 4.126 | 4.341 | 48 | 76 |
+
+The public Best XI locked earlier and scored **50 and 96**. The last GW15 forecast picked Branthwaite in place of Silva, gaining one point. The published fixture-difficulty selections scored 48 and 75. The four-match experiment scored 42 and 70. The saved Scout XI scored 43 in GW15. No GW16 Scout selection was saved.
+
+Season points per game led on the fixed shortlist. On the union of its own and v12's top 40 (121 observations), it lost 4.283 to 4.078. Across all 1,362 forecasts it lost 2.321 to 2.141. A model can fit another model's shortlist well while picking poor starters itself.
+
+### What changed the predictions
+
+* Six players gained at least two projected points each week at the set-piece and assist stage. Rice, Tavernier, Rudoni, Szoboszlai, Hall and Gibbs-White scored 40 points between them over both weeks. The minutes stage predicted 52.3, the set-piece stage 87.3 and combined 95.4. Hall was an exception with 16 actual points. The aggregate increase came before simulated bonus amplified it.
+* Szoboszlai rose from 4.22 and 4.38 after minutes to 8.90 and 9.23 after set pieces and assists. Combined projected 1.18 and 1.24 assists alone, then captained him at 10.01 and 10.35 points. He scored 3 and 2. V12 captained Haaland for 6 and 13. Removing attacker calibration alone still left Szoboszlai at 9.74 and 10.08.
+* Both models missed Jackson's 20 in GW15 and Barnes's 18 in GW16. V12 projected 4.07 and 4.90, combined 4.02 and 5.47. Both already expected them to start. Minutes alone cannot explain these misses.
+* The minutes stage alone has a separate defect. In GW15 it scaled Botman's defensive contribution with expected minutes from a 0.13-minute baseline and projected 15.27 total points. He scored 1. The later defensive contribution stage replaces that estimate. Avoid using the intermediate minutes scores directly for picks.
+
+### Test from GW17
+
+The single-deadline report now scores `club-minutes-with-defensive-contribution` (CSV column `simple`) once checked results cover the registered candidates. It uses the frozen weekly values below. The difference carries over the defensive contribution adjustment while retaining the simpler bonus. This is a comparison of saved scores, including any rounding or clipping already applied.
+
+```text
+max(0, club-minutes + (defensive-contribution − set-pieces))
+```
+
+Against v12, this reduced pooled shortlist RMSE from 4.062 to 4.014, mean absolute error from 3.123 to 3.069 and Poisson deviance from 2.874 to 2.829. On their own top-40 union it reduced RMSE from 4.218 to 4.143. Across all players RMSE improved from 2.141 to 2.111, though mean absolute error worsened from 1.116 to 1.130.
+
+The four deployed GW13–16 captures give exploratory shortlist RMSE of 3.651 versus 3.684 for v12. GW14 and GW15 are the last two checked weeks. Their v12 errors were 3.650 and 4.048 against combined's 3.736 and 4.355. The earlier GW14 entry used a different, earlier local capture. GW13 and GW14 have different study fingerprints from GW15–16. These four weeks helped choose the new comparison and cannot establish a prospective gain.
+
+Use GW17 onward for fresh evidence. Check the common shortlist, each model's own picks and the full pool before considering a change. The registered combined comparison and its ten-week review policy remain unchanged.
+
+```sh
+python manage.py report_forecasts --experiment-version forecast-study-v2 --season 2026/27 --gameweek 17
+```

@@ -5,12 +5,43 @@ from tempfile import NamedTemporaryFile
 
 from django.core.management.base import BaseCommand, CommandError
 
-from rivals.models import GameweekForecast
-from rivals.services.forecast_evaluation import evaluate_models, summarise_experiments
+from rivals.models import ForecastObservation, GameweekForecast
+from rivals.services.forecast_evaluation import (
+    candidate_scores,
+    evaluate_models,
+    summarise_experiments,
+)
 from rivals.services.gameweek_forecast_service import EXPERIMENT_VERSION
 from rivals.services.forecast_promotion_policy import promotion_policy
 from rivals.services.forecast_parameters import model_fingerprint
 from rivals.services.calibrated_component_forecast import shadow_fingerprint
+
+
+def add_minutes_diagnostic(record, comparison):
+    # Keep exploratory reporting outside the fingerprinted study package.
+    from rivals.services.forecast_study.engine import UNCALIBRATED_COMBINED
+    from rivals.services.forecast_study import lineups, scoring, set_pieces
+
+    diagnostics = comparison.get("tuning_diagnostics", {})
+    if UNCALIBRATED_COMBINED not in diagnostics:
+        return
+    ids = diagnostics[UNCALIBRATED_COMBINED]["ids"]
+    scores = record.predictions[str(record.gameweek)]["scores"]
+    minutes = scores.get(lineups.NAME, {})
+    defensive = scores.get(scoring.DC, {})
+    roles = scores.get(set_pieces.NAME, {})
+    if not set(map(str, ids)) <= minutes.keys() & defensive.keys() & roles.keys():
+        return
+    actual = ForecastObservation.objects.values_list("data__actual", flat=True).get(
+        season=record.season, kind="results", identity=str(record.gameweek)
+    )
+    # The difference isolates the defensive contribution change with bonus held fixed.
+    points = {
+        p: max(0.0, minutes[str(p)] + (defensive[str(p)] - roles[str(p)])) for p in ids
+    }
+    diagnostics["club-minutes-with-defensive-contribution"] = candidate_scores(
+        points, {p: actual[str(p)] for p in ids}, ids
+    )
 
 
 @contextmanager
@@ -69,9 +100,12 @@ class Command(BaseCommand):
             if not record:
                 raise CommandError("No frozen study forecast for this gameweek.")
             from rivals.services.forecast_study.report import deadline_comparison
+            from rivals.services.forecast_study.worker import unpack
 
             try:
+                record.predictions = unpack(record.predictions)
                 comparison = deadline_comparison(record, options["player"])
+                add_minutes_diagnostic(record, comparison)
             except (ValueError, KeyError) as error:
                 raise CommandError(str(error)) from error
             self.stdout.write(json.dumps(comparison, indent=2, allow_nan=False))
