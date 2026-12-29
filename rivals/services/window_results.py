@@ -276,9 +276,20 @@ def compute_paths(frame, pin, *, published_hold=None):
         for week in frame["weeks"]
         if not pin and start <= week <= end
     ]
+    comparisons = {}
     for chip, week, _, _ in dates:
-        reports.append(quick.report({"week": week, "chip": chip}))
-    result = merge_results(*reports, dates=dates)
+        report = quick.report({"week": week, "chip": chip})
+        if (chip, week) in quick.reserved:
+            comparisons[chip, week] = report["paths"]
+        else:
+            reports.append(report)
+    if (
+        not pin
+        and len(frame["weeks"]) > 1
+        and any(r["paths"][0]["rows"][0]["moves"] for r in reports if r["paths"])
+    ):
+        reports.append(deep.report({"week": frame["weeks"][0], "move": "roll"}))
+    result = merge_results(*reports, dates=dates, comparisons=comparisons)
     if frame.get("fpl_team_id") and result["paths"]:
         leader = result["paths"][0]
         if any(row["chip"] == FREE_HIT for row in leader["rows"]):
@@ -286,7 +297,7 @@ def compute_paths(frame, pin, *, published_hold=None):
                 leader, result["baseline"]
             )
             reports.append({"paths": [highest], "baseline": baseline})
-            result = merge_results(*reports, dates=dates)
+            result = merge_results(*reports, dates=dates, comparisons=comparisons)
             if personal:
                 result["personal"] = {**personal, "label": "Your Free Hit squad"}
     if published_hold is not None:
@@ -332,7 +343,7 @@ def first_action(route):
     return row["chip"], tuple((m["out"], m["in"]) for m in row["moves"])
 
 
-def merge_results(*reports, dates=()):
+def merge_results(*reports, dates=(), comparisons=None):
     """Compare quick, broad and user-discovered feasible paths on one baseline."""
     baseline = max((r["baseline"] for r in reports), key=lambda p: p["total"])
     routes = [p for r in reports for p in r["paths"]]
@@ -343,13 +354,16 @@ def merge_results(*reports, dates=()):
     # Each date gets the strongest reported path before we narrow the display choices.
     timings = []
     for chip, week, start, end in dates:
-        path = next(
+        # A forced renewed chip can inflate an unrelated first-half comparison.
+        forced = (comparisons or {}).get((chip, week), ())
+        path = max(
             (
                 p
-                for p in routes
+                for p in (*routes, *forced)
                 if any(w["gameweek"] == week and w["chip"] == chip for w in p["rows"])
             ),
-            None,
+            key=lambda p: p["total"],
+            default=None,
         )
         if path:
             other = next(
@@ -367,11 +381,12 @@ def merge_results(*reports, dates=()):
                     "name": CHIP_NAMES[chip],
                     "total": path["total"],
                     "gap": best["total"] - path["total"],
+                    "difference": path["total"] - best["total"],
                     "other": other["gameweek"] if other else None,
                     "other_name": other["chip_name"] if other else "",
                 }
             )
-    choices = [("Highest projected points", best)]
+    choices = [("Suggested plan" if comparisons else "Highest projected points", best)]
     alt = next((p for p in routes if first_action(p) != first_action(best)), None)
     chase = max(routes, key=lambda p: p["chase_score"])
     if alt:
@@ -387,6 +402,17 @@ def merge_results(*reports, dates=()):
         )
     if chase["rows"] != best["rows"] and (not alt or alt["rows"] != chase["rows"]):
         choices.append(("Chase alternative", chase))
+    if best["rows"][0]["moves"]:
+        wait = next(
+            (
+                p
+                for p in routes
+                if not p["rows"][0]["moves"] and p["rows"][0]["chip"] != FREE_HIT
+            ),
+            None,
+        )
+        if wait and all(p["rows"] != wait["rows"] for _, p in choices):
+            choices.append(("Wait to transfer", wait))
 
     return {
         "baseline": baseline,

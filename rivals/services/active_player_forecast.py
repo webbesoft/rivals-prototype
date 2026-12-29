@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+from collections import defaultdict
+from statistics import mean
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -14,7 +16,8 @@ from .calibrated_component_forecast import (
 )
 from .completed_history import INPUT_REVISION
 from .forecast_history_service import read_histories
-from .player_forecast import PlayerForecast
+from .historical_forecast_features import rolling_strengths
+from .player_forecast import PlayerForecast, number
 from . import reviewed_player_forecast as reviewed
 
 
@@ -33,9 +36,9 @@ def active_model_name():
 
 def active_model_identity():
     if active_model_name() == "reviewed":
-        return "reviewed-" + "-".join(reviewed.study_identity())
+        return "reviewed-live-2-" + "-".join(reviewed.study_identity())
     return (
-        f"{INPUT_REVISION}-{shadow_fingerprint()}"
+        f"live-2-{INPUT_REVISION}-{shadow_fingerprint()}"
         if active_model_name() == CalibratedComponentForecast.version
         else PlayerForecast.version
     )
@@ -60,6 +63,53 @@ def active_cache_stamp(season, decision_gameweek=None):
         )
         return identity, stamp, capture
     return identity, stamp
+
+
+def live_teams(teams, fixtures):
+    """Fill missing venue strengths without changing the frozen v12 control."""
+    clubs = {t["id"]: t.copy() for t in teams}
+    results = []
+    venues = set()
+    ratings = defaultdict(list)
+    for f in fixtures:
+        for side, venue, opposite in (("h", "home", "a"), ("a", "away", "h")):
+            club = f[f"team_{side}"]
+            clubs.setdefault(club, {"id": club})
+            if f.get("finished"):
+                if (
+                    f.get("team_h_score") is not None
+                    and f.get("team_a_score") is not None
+                    and f.get("kickoff_time")
+                    and f.get("id") is not None
+                ):
+                    results.append(
+                        dict(f, team=club, was_home=side == "h", fixture=f["id"])
+                    )
+                    venues.add((club, venue))
+            else:
+                # A team's home rating is the difficulty shown to the away side.
+                rating = number(f.get(f"team_{opposite}_difficulty"))
+                if rating in (1, 2, 3, 4, 5):
+                    ratings[club, venue].append(rating / 3)
+
+    estimates = rolling_strengths(results, clubs)
+    for venue in ("home", "away"):
+        for kind in ("attack", "defence"):
+            key = f"strength_{kind}_{venue}"
+            values = [
+                number(t.get(key)) for t in clubs.values() if number(t.get(key)) > 0
+            ]
+            scale = mean(values) if values else 1
+            for estimate in estimates:
+                club = estimate["id"]
+                if number(clubs[club].get(key)) <= 0:
+                    multiplier = (
+                        estimate[key]
+                        if (club, venue) in venues
+                        else mean(ratings.get((club, venue), [1]))
+                    )
+                    clubs[club][key] = scale * multiplier
+    return list(clubs.values())
 
 
 def build_player_forecast(
@@ -89,13 +139,13 @@ def build_player_forecast(
     forecast_class = (
         reviewed.ReviewedPlayerForecast
         if configured == "reviewed"
-        else CalibratedComponentForecast
+        else reviewed.LivePlayerForecast
     )
     model = forecast_class(
         players,
         fixtures,
         scoring_gameweek,
-        teams=teams,
+        teams=live_teams(teams, fixtures),
         histories=read_histories(season, fixtures=fixtures),
         season=season,
     )
@@ -117,6 +167,7 @@ def build_player_forecast(
         [{key: p.get(key) for key in fields} for p in players],
         list(model.teams.values()),
         model.histories,
+        model.return_model.histories,
         [
             {key: f.get(key) for key in ("event", "team_h", "team_a", "finished")}
             for f in fixtures
@@ -127,7 +178,7 @@ def build_player_forecast(
     ).hexdigest()
     model.display_name = "Revised component model · Experimental"
     model.experimental = True
-    model.method = "Expected minutes, underlying xG/xA and individual scoring components, with damped team strengths and fitted attacker calibration."
+    model.method = "Goals and assists reflect opponent and venue strengths. Missing ratings use recent results, then FPL fixture difficulty. After an injury, minutes estimates include appearances before the absence."
     model.configured_model = configured
     if isinstance(model, reviewed.ReviewedPlayerForecast):
         model.load_reviewed_points(season, decision_gameweek, fixtures)

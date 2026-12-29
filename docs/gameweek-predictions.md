@@ -12,7 +12,11 @@ the revised experimental component calculation for the UI instead. See
 and [the revised formula](component-calibration-results.md). The formula below
 describes `heuristic-v1`, which remains the default when that setting is absent.
 
-The squad planner is a hand-weighted heuristic: it starts from past FPL points,
+For the revised model and the v12 fallback in reviewed mode, the live planner fills missing team attack and defence ratings from each club’s last ten completed matches. It splits home and away goals scored and conceded and adds five matches at the usual venue rate to temper small samples. When a venue has no results, it uses the mean difficulty opponents face at that venue relative to 3, with neutral strength if ratings are also missing. The normal v12 strength damping still applies.
+
+After a player returns, the live minutes estimate looks back past a run of missed games if the final missed gameweek has an archived pre-deadline injury flag. An earlier recorded week without that flag stops the adjustment. Gaps in the archive can leave the start of an injury uncertain. The model keeps actual scoring history, season usage and any new availability warning. The registered v12 control and frozen forecasts remain unchanged. See the [GW17 replay](forecast-epochs.md#gw17-replay-with-the-planner-changes).
+
+The default squad planner is a hand-weighted heuristic: it starts from past FPL points,
 adjusts for each upcoming fixture, and discounts for season minutes and current
 availability. It then selects the legal XI and captain with the highest predicted
 total. The weights are not learned from results or validated as an accurate

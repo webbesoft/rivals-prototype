@@ -1929,3 +1929,65 @@ def test_replay_keeps_the_managers_opening_xi_and_captains(chip):
     scoring = ids if chip == BOOST else xi
     assert result["points"] == sum(solver.scores[0][pid] for pid in [*scoring, 16])
     assert solver.replay([{**row, "vice": 16}]) is None
+
+
+def test_renewed_chips_stay_available_for_later_but_manual_dates_still_work():
+    f = frame((19, 20, 21))
+    f["chips"] = [[BOOST, 1, 19], [BOOST, 20, 38], [FREE_HIT, 20, 38]]
+    for p in f["players"].values():
+        p["scores"] = [5, 5, 5]
+    f["players"]["16"]["scores"][1] = 30
+    f["players"]["16"]["price"] = 51
+    f["players"]["17"]["price"] = 49
+    result = compute_paths(f, {})
+    for route in [*result["paths"], result["baseline"]]:
+        assert not any(row["chip"] for row in route["rows"][1:])
+    assert result["paths"][0]["rows"][0]["chip"] == BOOST
+    assert next(t for t in result["timings"] if t["week"] == 19)["gap"] == 0
+    assert any(t["week"] == 20 and t["chip"] == BOOST for t in result["timings"])
+    for chip in (BOOST, FREE_HIT):
+        pinned = compute_paths(f, {"week": 20, "chip": chip})["paths"][0]
+        assert pinned["rows"][1]["chip"] == chip
+        assert WindowPlanner(f).replay(pinned["rows"]) is not None
+
+
+def test_bench_boost_accepts_exactly_15_points_with_fractional_xi():
+    f = frame((20,))
+    f["chips"] = [[BOOST, 20, 38]]
+    for player in f["players"].values():
+        player["scores"] = [3.75]
+    f["players"]["1"]["scores"] = [7]
+    f["players"]["3"]["scores"] = [4.1]
+    f["players"]["2"]["fixtures"] = [["A (H)", "B (A)"]]
+    assert WindowPlanner(f).search(hold=True)[0].rows[0].chip == BOOST
+
+
+def test_automatic_renewed_chips_recognise_doubles_blanks_and_expiry():
+    f = frame((20, 21))
+    f["chips"] = [[BOOST, 20, 38], [FREE_HIT, 20, 38]]
+    for p in f["players"].values():
+        p["fixtures"][0] = ["A (H)", "B (A)"]
+        p["scores"] = [7, 6]
+    assert WindowPlanner(f).search(hold=True)[0].rows[0].chip == BOOST
+    for i in f["ids"]:
+        f["players"][str(i)]["fixtures"][0] = []
+        f["players"][str(i)]["scores"][0] = 0
+    for i in ("16", "17"):
+        f["players"][i]["scores"][0] = 12
+    assert WindowPlanner(f).search(hold=True)[0].rows[0].chip == FREE_HIT
+    end = frame((37, 38))
+    end["chips"] = [[BOOST, 20, 38]]
+    assert any(r.chip == BOOST for r in WindowPlanner(end).search(hold=True)[0].rows)
+
+
+def test_selling_now_is_compared_with_waiting_one_deadline():
+    f = frame((20, 21))
+    f["chips"] = []
+    for p in f["players"].values():
+        p["scores"] = [3, 3]
+    f["players"]["16"]["scores"] = [5, 10]
+    result = compute_paths(f, {})
+    assert result["paths"][0]["rows"][0]["moves"]
+    wait = next(r for r in result["paths"] if not r["rows"][0]["moves"])
+    assert wait["rows"][1]["moves"]
+    assert wait["total"] < result["paths"][0]["total"]

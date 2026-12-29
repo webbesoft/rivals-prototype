@@ -143,3 +143,95 @@ Use GW17 onward for fresh evidence. Check the common shortlist, each model's own
 ```sh
 python manage.py report_forecasts --experiment-version forecast-study-v2 --season 2026/27 --gameweek 17
 ```
+
+## GW17 review · 29 December 2026
+
+**Keep v12 live for now.** The simpler minutes and defensive contribution forecast won its first fresh comparison against v12 on the shortlist and scored six more XI points. V12 still had lower error across the full pool. The biggest miss was outside the shortlist. João Pedro was the week's top scorer with 17 points.
+
+The deployed study captured GW17 at 10:57 UTC on 26 December, before the 11:00 deadline. All 691 [FPL live scores](https://fantasy.premierleague.com/api/event/17/live/) agreed with the checked results. The [player CSV](forecast-gw17-2026-27.csv) contains all 686 players forecast before the deadline. The 54 rows marked `shortlist=1` are the union of v12's and combined's top 40. The extra baselines come from the 10:59 UTC experiment capture. All scores shared between the captures agreed. GW16 is now final and all 52 points labels in the earlier CSV agree with checked results.
+
+Lower RMSE means smaller player errors. Each XI uses the full forecast pool and includes the captain twice. The last column shows the estimate for João Pedro away to Coventry.
+
+| Forecast | Shortlist RMSE | Full RMSE | XI points | João Pedro xP |
+|---|---:|---:|---:|---:|
+| Decision v12 | 2.835 | 1.969 | 59 | 0.70 |
+| Combined | 3.188 | 2.055 | 66 | 1.09 |
+| Club minutes with defensive contribution | 2.782 | 2.007 | 65 | 1.14 |
+| Team xG | 2.773 | 1.987 | 60 | 0.73 |
+| Fixture difficulty | 2.793 | 1.974 | 54 | 0.73 |
+| Combined without attacker calibration | 3.071 | 2.041 | 66 | 0.90 |
+| 50/50 blend | 2.872 | 1.987 | 63 | 0.80 |
+| Market | 3.126 | 2.030 | 62 | 1.26 |
+| Decision v11 | 2.763 | 1.963 | 59 | 0.53 |
+| Heuristic | 2.912 | 2.100 | 60 | 1.52 |
+| Season points per game | 2.838 | 2.238 | 77 | 6.90 |
+| Form | 3.127 | 2.243 | 48 | 0.20 |
+| FPL ep_next | 3.097 | 2.156 | 50 | 0.20 |
+
+* The simpler forecast also improved shortlist MAE from 2.440 to 2.335 and Poisson deviance from 2.096 to 2.019. On the 49 players in its own top-40 union with v12, RMSE was 2.967 against 3.016. Across the full pool MAE rose from 1.015 to 1.071.
+* Combined projected 10.00 for Szoboszlai, who scored 10. Captaining him added 10 points to its XI. V12 gained 12 from captaining Haaland. The published Best XI scored 59, the fixture-difficulty XI 54 and the four-match experiment 61.
+* Season points per game picked João Pedro alongside Haaland. It also selected three zero scorers. On the 61 players in its top-40 union with v12, it lost on RMSE by 3.753 to 3.594.
+
+V12 beat combined on shortlist RMSE at each of the five deployed GW13–17 deadlines. Across 275 shortlist observations, pooled RMSE was 3.533 for v12, 3.827 for combined, 3.508 for team xG and 3.511 for fixture difficulty. Over all 3,400 observations the same models scored 2.048, 2.102, 2.049 and 2.048. These comparisons span different study fingerprints and are descriptive only.
+
+### Why João Pedro was so low
+
+At the deadline FPL marked him available at 100%. He had started six times in six appearances before a [thigh injury and a 28-minute return against Aston Villa](https://www.chelseafc.com/en/news/article/all-you-need-to-know-coventry-city-vs-chelsea). The [minutes calculation](../rivals/services/component_forecast.py) saw 0, 0, 0, 0, 0 and 28 in the previous six league fixtures. It gave him 8.5 expected minutes, a 30% chance of playing and zero chance of reaching 60. He started, played 65 minutes and scored three goals from 1.48 xG. [FPL match history](https://fantasy.premierleague.com/api/element-summary/165/)
+
+The club minutes stage gave him 17.1 expected minutes and a 16.5% chance of starting. Two v12 replays isolate the minutes effect, keeping the pre-deadline attacking rates fixed. Excluding GW8–15 from the recent minutes calculation alone raised his estimate to 56.3 minutes and 3.34 xP. Assuming a 65-minute start raised it to 4.18 xP. These are sensitivity checks using hindsight. Neither predicted the hat-trick.
+
+Coventry and Ipswich were both difficulty 2 out of 5 for Chelsea. In both captures all 20 clubs had zeroes in all four venue-specific attack and defence strength fields. V12 falls back to neutral strength and does not use the separate fixture difficulty rating. Changing the opponent therefore had no effect on João Pedro's attacking rate. The fixture-difficulty study did use the rating, but at 8.5 expected minutes it moved his Coventry estimate from 0.70 in the venue model to just 0.73.
+
+### Why the sale persisted
+
+The 29 December 11:29 UTC study snapshot was still open for GW18. [Chelsea reported a fresh knee concern](https://www.chelseafc.com/en/news/article/xabi-alonso-on-joao-pedro-fitness-after-hat-trick-heroics-at-coventry) after Coventry. [FPL](https://fantasy.premierleague.com/api/bootstrap-static/) listed a 75% chance of playing. V12 applies that next-round factor to every week and regresses recent minutes towards the season average, which also includes the absence.
+
+| GW18–23 input or projection | João Pedro | Calvert-Lewin |
+|---|---:|---:|
+| GW18 projected goals per 90 | 0.655 | 0.650 |
+| GW18 expected minutes | 19.6 | 89.0 |
+| GW18 xP | 1.60 | 5.62 |
+| Six-week expected minutes | 132 | 530 |
+| Six-week v12 xP | 10.11 | 32.70 |
+| Six-week fixture-difficulty xP | 10.75 | 31.14 |
+| Six-week team xG model xP | 10.83 | 32.58 |
+
+The model already rates the two forwards similarly per minute for goals. Removing the knee discount alone raises João Pedro to 2.14 xP at Ipswich. Excluding GW8–15 from the minutes calculation alone with the flag retained raises him to 3.19. A guaranteed 65-minute start gives 5.03. The six-week player totals exclude benching, chip use and the value of the transfer.
+
+### Returning players outside the shortlist
+
+The GW13–17 captures allow three completed weeks with two prior deadlines. Across the full pool, select players marked injured two deadlines earlier who played zero minutes that week, then came off the bench for 1–59 minutes the following week and were fully available at the target deadline. Six players qualified in GW15–17 and three more in the GW18 snapshot. No minimum points or starts are required.
+
+For the replay, keep the substitute appearance, skip the contiguous run of zero-minute games immediately before it, then use the same six-match window and 0.75 recency weight. This tests playing time only. The xP column always shows the issued v12 forecast.
+
+| GW | Player | Previous minutes | V12 minutes | Replay minutes | Actual minutes | V12 xP | Points |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 15 | Joelinton | 27 | 13.6 | 53.9 | 60 | 0.76 | 6 |
+| 15 | Fernandez-Pardo | 10 | 4.6 | 18.5 | 75 | 0.73 | 13 |
+| 16 | Andersen | 23 | 7.0 | 29.5 | 22 | 0.37 | 0 |
+| 16 | Rashford | 45 | 13.7 | 49.8 | 90 | 0.71 | 4 |
+| 16 | Tel | 18 | 8.5 | 41.5 | 70 | 0.66 | 1 |
+| 17 | João Pedro | 28 | 8.5 | 56.3 | 65 | 0.70 | 17 |
+| 18 | Okafor | 28 | 25.9 | 47.3 | Pending | 1.49 | Pending |
+| 18 | McAtee | 24 | 13.8 | 63.3 | Pending | 1.03 | Pending |
+| 18 | Ballard | 8 | 2.4 | 65.1 | Pending | 0.52 | Pending |
+
+The six completed cases totalled **382 minutes and 41 points** against 55.8 minutes and 3.95 xP. The replay reduced mean absolute minutes error from 54.4 to 24.6. Even excluding João Pedro it went from 53.9 to 27.8. This is a small sample selected after the miss. The injury flag confirms only one week of the gap, so the replay can mistakenly discard earlier tactical omissions.
+
+Use the three GW18 estimates above from the 11:29 UTC snapshot as the first forward check. Score the same players even if any miss the match. Track new injury warnings separately. Compare both minutes estimates with and without the existing fixture-difficulty model when strengths are missing. Record the impact on lineup choices and the gain from selling now versus waiting one deadline.
+
+```sh
+python manage.py report_forecasts --experiment-version forecast-study-v2 --season 2026/27 --gameweek 17 --player 165
+```
+
+### GW17 replay with the planner changes
+
+The archived inputs reproduced all 686 issued v12 forecasts to six decimal places. The subsequent runs use the same inputs, final labels and original 54-player shortlist. The planner can use prior deadline injury flags for any player with a recent return, including players who have since picked up a new flag. The smaller six-player comparison above tests a narrower group.
+
+| Replay | Shortlist RMSE | Full RMSE | XI points | João Pedro xP |
+|---|---:|---:|---:|---:|
+| Issued v12 | 2.835 | 1.969 | 59 | 0.70 |
+| Fill missing strengths from completed results | 2.821 | 1.972 | 65 | 0.73 |
+| Also skip injury absences for recent minutes | 2.821 | 1.939 | 65 | 3.49 |
+
+Coventry's home defence strength was 0.75 against a neutral 1.00. The attacking opportunity mattered most once the model expected João Pedro to spend time on the pitch. Even at 3.49 he remained outside the replayed Best XI. The GW18 estimate at Ipswich rose from 1.60 to 1.67 with the strength correction and to 3.35 with both changes, retaining the 75% availability flag. GW17 guided these changes and cannot validate them prospectively.

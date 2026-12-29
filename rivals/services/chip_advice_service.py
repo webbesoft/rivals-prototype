@@ -48,6 +48,7 @@ CHIP_NAMES = {
     "Wildcard": "wildcard",
 }
 FREE_HIT_GAIN_THRESHOLD = 15
+BENCH_BOOST_THRESHOLD = 15
 
 
 def chip_advice(engine, baseline):
@@ -89,6 +90,13 @@ def chip_advice(engine, baseline):
     # Each half has its own chips. A stronger GW20 opportunity cannot justify
     # saving a first-half chip past its last usable deadline in GW19.
     weeks = [w for w in weeks if w["week"] <= expiry]
+    reserve = current >= 20 and weeks[-1]["week"] < expiry
+
+    def double(pid, week):
+        return (
+            len(engine.fixture_index.get((engine.players[pid]["team"], week), ())) > 1
+        )
+
     advice: list[ChipAdvice] = []
     # Compare reliable captain options first; an injured star must not hide a
     # slightly lower, fit player's strong chip opportunity in another week.
@@ -103,8 +111,11 @@ def chip_advice(engine, baseline):
         for pid in w["xi"]
         if reliable(pid)
     ]
-    tc = max(captains or weeks, key=lambda w: w["captain_points"])
-    strong_tc = tc["captain_points"] >= 10 and reliable(tc["captain"])
+    opportunities = [
+        w for w in captains if not reserve or double(w["captain"], w["week"])
+    ]
+    tc = max(opportunities or captains or weeks, key=lambda w: w["captain_points"])
+    strong_tc = bool(opportunities) and tc["captain_points"] >= 10
     player = engine.name(tc["captain"])
     fixtures = next(
         f["opponents"]
@@ -135,7 +146,11 @@ def chip_advice(engine, baseline):
                 + (
                     "This is a strong opportunity in your current squad's forecast. "
                     if strong_tc
-                    else "No fit, secure captain reaches our 10-point opportunity threshold in this window. "
+                    else (
+                        "Save Triple Captain for a fit captain with two fixtures and at least 10 projected points. "
+                        if reserve
+                        else "No fit, secure captain reaches our 10-point opportunity threshold in this window. "
+                    )
                 )
                 + "Check minutes and team news before committing."
             ),
@@ -149,8 +164,13 @@ def chip_advice(engine, baseline):
             for pid in w["bench"]
         )
     ]
-    bb = max(safe_benches or weeks, key=lambda w: w["bench_points"])
-    strong_bb = bb in safe_benches and bb["bench_points"] >= 15
+    boost_weeks = [
+        w
+        for w in safe_benches
+        if not reserve or any(double(pid, w["week"]) for pid in w["bench"])
+    ]
+    bb = max(boost_weeks or safe_benches or weeks, key=lambda w: w["bench_points"])
+    strong_bb = bool(boost_weeks) and bb["bench_points"] >= BENCH_BOOST_THRESHOLD
     advice.append(
         {
             "chip": "Bench Boost",
@@ -167,7 +187,11 @@ def chip_advice(engine, baseline):
                 + (
                     "All four have fixtures and pass the current availability and minutes checks. "
                     if strong_bb
-                    else "Look for at least 15 projected bench points with all four likely to play. "
+                    else (
+                        "Save Bench Boost for at least 15 bench points with four likely starters and at least one double fixture on the bench. "
+                        if reserve
+                        else "Look for at least 15 projected bench points with all four likely to play. "
+                    )
                 )
                 + "This is the bench total before any automatic substitutions; the extra return may be lower if substitutes would otherwise be needed."
             ),
@@ -198,7 +222,7 @@ def chip_advice(engine, baseline):
         w
         for w in comparisons
         if w["gain"] >= FREE_HIT_GAIN_THRESHOLD
-        and (current <= 19 or w["temporary_blank"])
+        and (not reserve or w["temporary_blank"])
     ]
     opportunity = max(qualifying or comparisons, key=lambda w: w["gain"], default=None)
     advice.append(
@@ -225,7 +249,7 @@ def chip_advice(engine, baseline):
                 )
                 + (
                     "Review a one-week rebuild when the projected gap is at least 15 points. "
-                    if current <= 19
+                    if not reserve
                     else "Save your second-half Free Hit for blank gameweeks: require at least three blank-fixture XI slots, recovery to at most one the following week, and a projected gap of at least 15 points. "
                 )
                 + "The benchmark follows formation and club limits but has no budget cap; confirm an affordable 15-player squad and compare free transfers before committing. "

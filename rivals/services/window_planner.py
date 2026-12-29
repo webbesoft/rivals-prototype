@@ -7,13 +7,14 @@ from itertools import combinations, product
 from math import prod, comb, sqrt
 
 from .decision_engine import FORMATIONS, SQUAD_SHAPE, digest, transfer_hit
+from .chip_advice_service import BENCH_BOOST_THRESHOLD, FREE_HIT_GAIN_THRESHOLD
 from .planned_lineup import replace_lineup, validate_lineup
 
 BOOST = "bboost"
 FREE_HIT = "freehit"
 CHIP_NAMES = {BOOST: "Bench Boost", FREE_HIT: "Free Hit", "": ""}
 FREE_HIT_MARGIN = 0.5
-VERSION = 6
+VERSION = 7
 
 
 def window_sale_prices(frame, *, confirmed_only=False):
@@ -130,6 +131,15 @@ class WindowPlanner:
         self.players = {int(k): v for k, v in frame["players"].items()}
         self.weeks = frame["weeks"]
         self.chips = frame["chips"]
+        # The personal planner has the fixture schedule needed to value later chips.
+        has_schedule = all("fixtures" in p for p in self.players.values())
+        self.reserved = {
+            (chip, week)
+            for chip, start, end in self.chips
+            if has_schedule and start >= 20 and end > self.weeks[-1]
+            for week in self.weeks
+            if start <= week <= end
+        }
         self.deep = deep
         self.width = 20 if deep else 5
         self.by_pos = {
@@ -531,6 +541,27 @@ class WindowPlanner:
                     continue
             yield chip, mask
 
+    def chip_opportunity(self, chip, i, squad, xi, gain):
+        if (chip, self.weeks[i]) not in self.reserved:
+            return True
+        if chip == BOOST:
+            bench = [p for p in squad if p not in xi]
+            return (
+                gain >= BENCH_BOOST_THRESHOLD
+                and all(self.scores[i][p] > 0 for p in bench)
+                and any(len(self.players[p]["fixtures"][i]) > 1 for p in bench)
+            )
+        return (
+            gain >= FREE_HIT_GAIN_THRESHOLD
+            and i + 1 < len(self.weeks)
+            and sum(not self.players[p]["fixtures"][i] for p in xi) >= 3
+            and sum(
+                not self.players[p]["fixtures"][i + 1]
+                for p in self.line(squad, i + 1)[0]
+            )
+            <= 1
+        )
+
     def extend(
         self, path, i, pin, hold, forced=None, temporary=None, saved_lineup=None
     ):
@@ -575,6 +606,18 @@ class WindowPlanner:
                     else:
                         starters, captain, points, _ = self.line(ids, i)
                     ft = path.ft
+                if (
+                    chip
+                    and pin.get("chip") != chip
+                    and not self.chip_opportunity(
+                        chip,
+                        i,
+                        state.squad,
+                        xi,
+                        bench if chip == BOOST else points - normal,
+                    )
+                ):
+                    continue
                 row = Week(
                     moves,
                     chip,
@@ -623,6 +666,10 @@ class WindowPlanner:
                     if chip == BOOST
                     else max(0, self.fh_ceiling[j] - score)
                 )
+                if not self.chip_opportunity(
+                    chip, j, path.squad, self.line(path.squad, j)[0], extra
+                ):
+                    continue
                 opportunities.extend(
                     (taken | 1 << j, points + extra)
                     for taken, points in prior

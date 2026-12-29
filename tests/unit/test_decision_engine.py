@@ -2144,6 +2144,11 @@ def test_chip_opportunities_respect_refresh_and_expiry(manager, api, current, ex
         assert all("Only 2 deadlines" in item["detail"] for item in advice)
     if current == 20:
         assert advice[0]["gameweek"] == 22
+        assert advice[0]["status"] == advice[1]["status"] == "Hold for now"
+        for p in engine.ids:
+            engine.fixture_index[engine.players[p]["team"], 22] = [{}, {}]
+        double = chip_advice(engine, engine.evaluate(engine.ids))
+        assert double[0]["status"] == double[1]["status"] == "Plan ahead"
         assert all("final chance" not in item["detail"] for item in advice)
     html = render_to_string(
         "partials/chip_advice.html", {"report": {"chip_advice": advice, "horizon": 3}}

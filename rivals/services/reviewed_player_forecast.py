@@ -1,14 +1,16 @@
 """Serve the registered next-gameweek challenger after a season-specific rollout."""
 
 from django.core.cache import cache
-from django.db.models import Exists
+from django.db.models import Exists, F
 from django.utils import timezone
 
 from rivals.models import ForecastObservation, GameweekForecast
 from .calibrated_component_forecast import CalibratedComponentForecast
+from .component_forecast import ComponentForecast
 from .forecast_promotion_policy import promotion_policy
 from .forecast_study.engine import VERSION, fingerprint, parameters
 from .forecast_study.scoring import COMBINED
+from .player_forecast import number
 
 
 def study_identity():
@@ -71,7 +73,71 @@ def approved_origin(season, week):
     )
 
 
-class ReviewedPlayerForecast(CalibratedComponentForecast):
+def injured_players(season, week):
+    def read():
+        players = (
+            GameweekForecast.objects.filter(
+                season=season,
+                gameweek=week,
+                version=VERSION,
+                inputs__provenance="worker-pre-deadline",
+                captured_at__lt=F("deadline"),
+                deadline__lte=timezone.now(),
+            )
+            .values_list("inputs__players", flat=True)
+            .first()
+        )
+        if players is not None:
+            return {p["id"] for p in players if p.get("status") == "i"}
+
+    return cache.get_or_set(f"injured-{VERSION}-{season}-{week}", read, 3600)
+
+
+class LivePlayerForecast(CalibratedComponentForecast):
+    def __init__(self, *args, season, **kwargs):
+        super().__init__(*args, season=season, **kwargs)
+        # Only the minutes estimate skips an injury spell. Keep all rate inputs intact.
+        returns = {}
+        injured = {}
+        for pid, rows in self.histories.items():
+            if pid not in self.players or not rows or not number(rows[-1]["minutes"]):
+                continue
+            end = len(rows) - 1
+            while end > 0 and number(rows[end - 1]["minutes"]):
+                end -= 1
+            if not end or len(rows) - end >= 6:
+                continue
+            start = end
+            while start and not number(rows[start - 1]["minutes"]):
+                week = rows[start - 1].get("round")
+                if not week:
+                    break
+                if week not in injured:
+                    injured[week] = injured_players(season, week)
+                # Require injury evidence at the end of the gap. Stop at a known fit week.
+                flagged = injured[week]
+                if (flagged is None and start == end) or (
+                    flagged is not None and pid not in flagged
+                ):
+                    break
+                start -= 1
+            if 0 < start < end and any(number(r["minutes"]) for r in rows[:start]):
+                returns[pid] = rows[:start] + rows[end:]
+        self.return_model = ComponentForecast(
+            self.players.values(),
+            [],
+            self.scoring_gameweek,
+            histories=returns,
+            season=season,
+        )
+
+    def minutes(self, pid, offset=0, double=False):
+        if pid in self.return_model.histories:
+            return self.return_model.minutes(pid, offset, double)
+        return super().minutes(pid, offset, double)
+
+
+class ReviewedPlayerForecast(LivePlayerForecast):
     """Use the published study score where the current FPL inputs still match."""
 
     def load_reviewed_points(self, season, week, fixtures):
