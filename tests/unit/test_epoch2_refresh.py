@@ -634,18 +634,14 @@ def test_dashboard_batches_projection_queries(
         assert all(projection["current_rank"] == 2 for projection in projections)
         assert all(projection["projected_rank"] == 2 for projection in projections)
         assert all(projection["total_teams"] == 2 for projection in projections)
+        assert all(row.total_teams == 2 for row in response.context["mini_leagues"])
+        # Include joins so a count over all memberships cannot slip back in.
         standings_queries = [
             query["sql"]
             for query in queries
-            if 'FROM "rivals_minileagueteam"' in query["sql"]
+            if '"rivals_minileagueteam"' in query["sql"]
         ]
-        # Each visible league reads one manager row, aggregate counts, and at
-        # most three scores. No request hydrates the entire league's teams.
-        assert len(standings_queries) == 3 * visible_count
-        assert all(
-            "COUNT(" in sql or "LIMIT 1" in sql or "LIMIT 3" in sql
-            for sql in standings_queries
-        )
+        assert len(standings_queries) == 1
         # Dashboard context and refresh status each read it once; the team and
         # league projections must reuse the dashboard's context.
         context_queries = [

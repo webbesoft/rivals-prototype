@@ -1,9 +1,11 @@
 import logging
 import math
+from itertools import groupby
 from typing import Any, Dict, List, NotRequired, Optional, TypedDict
 
 from django.core.cache import cache
-from django.db.models import Case, Count, F, IntegerField, Q, Value, When
+from django.db.models import Case, Count, F, IntegerField, Q, Value, When, Window
+from django.db.models.functions import RowNumber
 
 from rivals.models import GameweekData, MiniLeague, MiniLeagueTeam, Team
 from rivals.services.fpl_api_service import FplApiService
@@ -410,7 +412,8 @@ class ProjectionService:
         Gets a single team's projected finish within a specific mini-league.
         """
         if standings is None:
-            return self._team_mini_league_summary(team, mini_league, current_gw)
+            _, summaries = self.league_summaries(team, [mini_league], current_gw)
+            return summaries.get(mini_league.pk)
         league_proj = self.project_mini_league(
             mini_league, current_gw=current_gw, standings=standings
         )
@@ -429,48 +432,55 @@ class ProjectionService:
                 }
         return None
 
-    def _team_mini_league_summary(self, team, mini_league, current_gw):
-        """Compute a dashboard summary without materialising the league's teams.
+    def league_summaries(self, team, leagues, current_gw=None):
+        """Return visible league sizes and the manager's projections by league ID."""
+        counts = {
+            league.pk: league.rank_count for league in leagues if league.uses_summary
+        }
+        full = {league.pk: league for league in leagues if not league.uses_summary}
+        summaries = {}
+        if not full:
+            return counts, summaries
 
-        All entries use the same pace multiplier, so ordering by points gives
-        the same projected order. Preserve the full projection's zero fallbacks
-        and stable ordering for tied points/ranks.
-        """
-        if mini_league.uses_summary:
-            return None
+        rows = MiniLeagueTeam.objects.filter(mini_league_id__in=full.keys())
         live_gw = current_gw or self._gameweek_context()["scoring_gameweek"]
-        if live_gw is None:
-            return None
-        rows = mini_league.mini_league_teams.annotate(
-            summary_points=Case(
-                When(total_points=0, then=F("team__current_total_points")),
-                default=F("total_points"),
-                output_field=IntegerField(),
-            ),
-            summary_rank=Case(
-                When(current_rank=0, then=Value(999)),
-                default=F("current_rank"),
-                output_field=IntegerField(),
-            ),
-        )
-        own = (
-            rows.filter(team_id=team.pk)
-            .values("pk", "summary_points", "summary_rank")
-            .first()
-        )
-        if own is None:
-            return None
-        points, rank = own["summary_points"], own["summary_rank"]
-        ahead = (
-            Q(summary_points__gt=points)
-            | Q(summary_points=points, summary_rank__lt=rank)
-            | Q(summary_points=points, summary_rank=rank, pk__lt=own["pk"])
-        )
-        totals = rows.aggregate(total=Count("pk"), ahead=Count("pk", filter=ahead))
-        top_points = list(
-            rows.order_by("-summary_points", "summary_rank", "pk").values_list(
-                "summary_points", flat=True
-            )[:3]
+        if not team or live_gw is None:
+            counts.update(rows.values_list("mini_league_id").annotate(Count("pk")))
+            return counts, summaries
+
+        # All managers share one pace multiplier. Preserve the full projection's
+        # zero fallbacks and stable tie order, returning only the podium and manager.
+        ranked = (
+            rows.annotate(
+                summary_points=Case(
+                    When(total_points=0, then=F("team__current_total_points")),
+                    default=F("total_points"),
+                    output_field=IntegerField(),
+                ),
+                summary_rank=Case(
+                    When(current_rank=0, then=Value(999)),
+                    default=F("current_rank"),
+                    output_field=IntegerField(),
+                ),
+            )
+            .annotate(
+                position=Window(
+                    RowNumber(),
+                    partition_by="mini_league_id",
+                    order_by=[F("summary_points").desc(), F("summary_rank"), F("pk")],
+                ),
+                size=Window(Count("pk"), partition_by="mini_league_id"),
+            )
+            .filter(Q(position__lte=3) | Q(team_id=team.pk))
+            .order_by("mini_league_id", "position")
+            .values(
+                "mini_league_id",
+                "team_id",
+                "summary_points",
+                "summary_rank",
+                "position",
+                "size",
+            )
         )
         completed = max(0, min(TOTAL_GAMEWEEKS, live_gw - 1))
         remaining = TOTAL_GAMEWEEKS - completed
@@ -479,16 +489,25 @@ class ProjectionService:
             pace = score / completed if completed else 50.0
             return int(round(score + remaining * pace))
 
-        projected = project(points)
-        projected_rank = totals["ahead"] + 1
-        return {
-            "league_id": mini_league.pk,
-            "league_name": mini_league.name,
-            "current_rank": rank,
-            "projected_rank": projected_rank,
-            "rank_change": rank - projected_rank,
-            "projected_points": projected,
-            "gap_to_leader": project(top_points[0]) - projected,
-            "gap_to_podium": max(0, project(top_points[-1]) - projected),
-            "total_teams": totals["total"],
-        }
+        for league_id, group in groupby(ranked, key=lambda row: row["mini_league_id"]):
+            entries = list(group)
+            counts[league_id] = entries[0]["size"]
+            own = next((row for row in entries if row["team_id"] == team.pk), None)
+            if own is None:
+                continue
+            projected = project(own["summary_points"])
+            podium = entries[:3]
+            summaries[league_id] = {
+                "league_id": league_id,
+                "league_name": full[league_id].name,
+                "current_rank": own["summary_rank"],
+                "projected_rank": own["position"],
+                "rank_change": own["summary_rank"] - own["position"],
+                "projected_points": projected,
+                "gap_to_leader": project(podium[0]["summary_points"]) - projected,
+                "gap_to_podium": max(
+                    0, project(podium[-1]["summary_points"]) - projected
+                ),
+                "total_teams": counts[league_id],
+            }
+        return counts, summaries

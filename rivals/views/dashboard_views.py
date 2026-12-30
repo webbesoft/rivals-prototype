@@ -3,7 +3,7 @@ import logging
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.paginator import Paginator
-from django.db.models import Count, Prefetch
+from django.db.models import Prefetch
 from django.shortcuts import redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
@@ -18,6 +18,7 @@ from rivals.models import (
 )
 from core.rate_limits import rate_limit
 from rivals.services.gameweek_context_service import GameweekContextService
+from rivals.services.projection_service import ProjectionService
 from rivals.services.refresh_service import (
     enqueue_refresh,
     enqueue_user,
@@ -53,7 +54,6 @@ def dashboard(request):
             mini_league__active=True,
         )
         .select_related("mini_league")
-        .annotate(total_teams=Count("mini_league__mini_league_teams"))
         .prefetch_related(
             Prefetch(
                 "mini_league__rank_snapshots",
@@ -74,8 +74,6 @@ def dashboard(request):
     for uml in all_user_leagues:
         ml = uml.mini_league
         uml.rank_snapshot = next(iter(ml.user_rank_history), None)
-        if ml.uses_summary:
-            uml.total_teams = ml.rank_count
         # Deduplicate: if duplicate name or fpl_league_id
         league_key = ml.name.strip().lower()
         if ml.fpl_league_id in seen_fpl_ids or league_key in seen_league_names:
@@ -128,23 +126,18 @@ def dashboard(request):
     user_projection = None
     mini_league_projections = []
 
-    if request.user.team_id:
-        from rivals.services.projection_service import ProjectionService
+    projection_service = ProjectionService(context=gameweek_context)
+    counts, projections = projection_service.league_summaries(
+        user_team, [uml.mini_league for uml in mini_leagues]
+    )
+    for uml in mini_leagues:
+        uml.total_teams = counts.get(uml.mini_league_id, 0)
+        if uml.mini_league_id in projections:
+            uml.projection = projections[uml.mini_league_id]
+            mini_league_projections.append(uml.projection)
 
-        projection_service = ProjectionService(context=gameweek_context)
+    if user_team:
         user_projection = projection_service.project_team_finish(user_team)
-
-        for uml in mini_leagues:
-            if uml.mini_league.uses_summary:
-                continue
-            ml_proj = projection_service.get_team_mini_league_summary(
-                user_team,
-                uml.mini_league,
-            )
-            if ml_proj:
-                mini_league_projections.append(ml_proj)
-                uml.projection = ml_proj
-
         gw_qs = request.user.team.gameweek_data.filter(rank__isnull=False)
         if user_team and user_team.current_season:
             gw_qs = gw_qs.filter(season=user_team.current_season)

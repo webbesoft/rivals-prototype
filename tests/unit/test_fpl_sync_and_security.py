@@ -177,11 +177,8 @@ class TestInitUserServiceRobustness:
 class TestDashboardViews:
     @patch("rivals.services.team_sync_service.TeamSyncService.sync_full_data")
     @patch("rivals.services.projection_service.ProjectionService.project_team_finish")
-    @patch(
-        "rivals.services.projection_service.ProjectionService.get_team_mini_league_summary"
-    )
     def test_dashboard_self_heals_unlinked_team(
-        self, mock_ml_proj, mock_team_proj, mock_team_sync, auth_user
+        self, mock_team_proj, mock_team_sync, auth_user
     ):
         team = Team.objects.create(
             fpl_team_id="11111",
@@ -211,7 +208,6 @@ class TestDashboardViews:
             "projected_rank_tier": "Top 50k",
             "rank_trajectory": "improving",
         }
-        mock_ml_proj.return_value = None
 
         client = Client()
         client.force_login(auth_user)

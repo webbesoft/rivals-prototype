@@ -321,13 +321,12 @@ def test_dashboard_displays_published_rank_and_no_large_league_projection(manage
             "rivals.views.dashboard_views.GameweekContextService.cached",
             return_value=CONTEXT,
         ),
-        patch(
-            "rivals.services.projection_service.ProjectionService.get_team_mini_league_summary"
-        ) as summary,
+        CaptureQueriesContext(connection) as queries,
     ):
         response = client.get(reverse("rivals:dashboard"))
     assert response.status_code == 200
-    summary.assert_not_called()
+    assert not response.context["mini_league_projections"]
+    assert not any('"rivals_minileagueteam"' in query["sql"] for query in queries)
     membership = list(response.context["mini_leagues"])[0]
     assert membership.total_teams == 40000
     assert membership.rank_snapshot.current_rank == 7500
