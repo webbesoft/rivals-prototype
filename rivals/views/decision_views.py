@@ -32,7 +32,12 @@ from rivals.services.window_results import published, saved_free_hit_token, save
 from rivals.services.planner_presentation import planner_pitch_weeks, saved_pitch_weeks
 from rivals.services.ai_credentials import configured
 from rivals.models import DecisionRecord, Team, TeamPlanningInput
-from rivals.services.decision_engine import DecisionEngine, DecisionUnavailable, digest
+from rivals.services.decision_engine import (
+    DecisionEngine,
+    DecisionUnavailable,
+    SquadPending,
+    digest,
+)
 from rivals.services.planned_lineup import (
     remap_squad_lineup,
     replace_lineup,
@@ -557,9 +562,14 @@ def workspace(request):
                 "partials/decision_form.html",
                 {"form": form},
             )
+        defer_editor = (
+            request.method == "GET"
+            and request.headers.get("HX-Request") == "true"
+            and request.GET.keys() <= {"retry"}
+        )
         form = (
             None
-            if results_only
+            if results_only or defer_editor
             else DecisionInputForm(
                 request.POST if request.method == "POST" else None, engine=engine
             )
@@ -659,7 +669,7 @@ def workspace(request):
             report = engine.report()
         if edit_plan and request.method == "POST":
             return edit_response(form)
-        context = {
+        context: dict = {
             "form": form,
             "ai_enabled": configured(),
             "results_only": results_only,
@@ -692,6 +702,20 @@ def workspace(request):
         return response
     except Http404:
         raise
+    except SquadPending as error:
+        retry = request.GET.get("retry", "0")
+        if (
+            request.method == "GET"
+            and request.headers.get("HX-Request") == "true"
+            and request.GET.keys() <= {"retry"}
+            and retry in ("0", "1", "2")
+        ):
+            return render(
+                request,
+                "partials/decision_workspace.html",
+                {"squad_retry": int(retry) + 1},
+            )
+        message = str(error)
     except DecisionUnavailable as error:
         message = str(error)
     except Exception:

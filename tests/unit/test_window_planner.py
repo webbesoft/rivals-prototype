@@ -1991,3 +1991,55 @@ def test_selling_now_is_compared_with_waiting_one_deadline():
     wait = next(r for r in result["paths"] if not r["rows"][0]["moves"])
     assert wait["rows"][1]["moves"]
     assert wait["total"] < result["paths"][0]["total"]
+
+
+def test_missing_squad_waits_for_refresh_then_publishes(
+    client, manager, api, current_history
+):
+    from django.utils import timezone
+
+    from rivals.models import SyncState
+    from rivals.services.fpl_snapshot_service import publish_snapshots
+    from rivals.services.window_results import published, queue_window
+    from rivals.tasks import refresh_resource
+
+    login(client, manager)
+    bootstrap = api.fetch_bootstrap_static.return_value
+    SyncState.objects.create(
+        key="context",
+        kind="context",
+        last_success_at=timezone.now(),
+        payload={"events": bootstrap["events"]},
+    )
+    publish_snapshots(
+        {
+            "bootstrap": bootstrap,
+            "fixtures": api.fetch_fixtures_data.return_value,
+            "history:2026/27:101": api.fetch_team_history.return_value,
+        }
+    )
+    manager.team.squad_histories.all().delete()
+    assert queue_window(manager.pk, manager.team_id)
+    job = SyncState.objects.get(key=f"window_plan:{manager.pk}")
+    generation = job.generation
+    refresh_resource.now(job.key, generation)
+    job.refresh_from_db()
+    assert SyncState.objects.filter(kind="squad", status="queued").count() == 1
+    assert job.status == "queued" and job.generation == generation + 1
+    assert job.failures == 0 and published(manager) is None
+    url = reverse("rivals:decisions.workspace")
+    response = client.get(url, HTTP_HX_REQUEST="true")
+    assert b"retry=1" in response.content
+    assert (
+        b"retry=4"
+        not in client.get(url, {"retry": "3"}, HTTP_HX_REQUEST="true").content
+    )
+    assert b"retry=1" not in client.post(url, HTTP_HX_REQUEST="true").content
+
+    publish_snapshots(
+        {"picks:2026/27:101:10": {"picks": [{"element": pid} for pid in range(1, 16)]}}
+    )
+    refresh_resource.now(job.key, job.generation)
+    job.refresh_from_db()
+    assert job.status == "ok" and published(manager) is not None
+    assert client.get(url, {"retry": "1"}, HTTP_HX_REQUEST="true").context["report"]

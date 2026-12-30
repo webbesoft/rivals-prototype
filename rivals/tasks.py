@@ -196,9 +196,14 @@ def ingest(state):
                     return {"captured": False}
         return {}
     if state.kind == "window_plan":
+        from rivals.services.decision_engine import SquadPending
         from rivals.services.window_results import compute_window
 
-        return compute_window(state.object_id, lambda: check_refresh_owner(state))
+        try:
+            return compute_window(state.object_id, lambda: check_refresh_owner(state))
+        except SquadPending:
+            # Let the queued squad job run before resuming this generation's work.
+            return None
     if state.kind == "achievements":
         from rivals.services.achievement_service import evaluate_team
 

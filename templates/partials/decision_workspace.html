@@ -1,4 +1,9 @@
-{% if decision_error %}
+{% if squad_retry %}
+<div class="app-panel p-5" data-remote-panel hx-get="{% url 'rivals:decisions.workspace' %}?retry={{ squad_retry }}" hx-trigger="load delay:5s" hx-swap="outerHTML" hx-request='{"timeout":120000}' data-loading-message="Checking your squad…" data-error-message="We couldn't load your squad.">
+  <p role="status" data-panel-status>Waiting for your latest squad from FPL. Checking again in five seconds.</p>
+  <a class="app-secondary-button mt-3" href="{% url 'rivals:decisions' %}">Reload planner</a>
+</div>
+{% elif decision_error %}
 <div class="app-panel border border-gray-200 p-5"><p role="alert" tabindex="-1" data-transfer-result>{{ decision_error }}</p>{% if editing_failed %}<a class="app-secondary-button mt-3" href="{% url 'rivals:decisions.journal' %}">Open saved plans</a>{% else %}<a class="app-secondary-button mt-3" href="{% url 'rivals:decisions' %}">Try again</a>{% endif %}</div>
 {% else %}
 {% if report %}
@@ -21,7 +26,14 @@
 {% elif outlook_route %}{% include "partials/planner_recommendation.html" with option=outlook_route %}
 {% else %}{% include "partials/planner_recommendation.html" with option=report.best %}{% endif %}
 {% if not results_only %}
+{% if form %}
 {% include "partials/decision_form.html" %}
+{% else %}
+<div class="app-panel p-5 mb-6" data-remote-panel hx-get="{% url 'rivals:decisions.workspace' %}?editor=1" hx-trigger="load" hx-swap="outerHTML" hx-request='{"timeout":120000}' data-loading-message="Loading transfer controls…" data-error-message="We couldn't load the transfer controls.">
+  <p role="status" data-panel-status>Loading transfer controls…</p>
+  <a class="app-secondary-button mt-3" href="{% url 'rivals:decisions.workspace' %}?editor=1">Compare transfers</a>
+</div>
+{% endif %}
 <details class="app-panel planner-disclosure mb-6" {% if outlook_route and not active_plan %}open{% endif %}><summary>Inspect projected squads</summary>
   {% include "partials/outlook_pitch.html" with route_warning=None %}
 </details>

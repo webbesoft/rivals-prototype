@@ -29,3 +29,8 @@ coverage-js:
 		--test-coverage-include='assets/js/*.js' --test-coverage-include='templates/pwa/service-worker.js' \
 		--test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=99 \
 		tests/js/*.test.cjs
+
+.PHONY: planner-native
+planner-native:
+	cargo build --release --locked --manifest-path native/Cargo.toml
+	cp native/target/release/librivals_planner.$$(if [ "$$(uname)" = Darwin ]; then echo dylib; else echo so; fi) rivals/services/_planner.so

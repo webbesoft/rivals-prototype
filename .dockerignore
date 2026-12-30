@@ -18,3 +18,5 @@ staticfiles
 mediafiles
 node_modules
 
+native/target/
+rivals/services/_planner.so

@@ -6,7 +6,7 @@ from functools import cached_property, lru_cache
 from itertools import combinations, product
 from math import prod, comb, sqrt
 
-from .decision_engine import FORMATIONS, SQUAD_SHAPE, digest, transfer_hit
+from .decision_engine import FORMATIONS, SQUAD_SHAPE, _planner, digest, transfer_hit
 from .chip_advice_service import BENCH_BOOST_THRESHOLD, FREE_HIT_GAIN_THRESHOLD
 from .planned_lineup import replace_lineup, validate_lineup
 
@@ -189,6 +189,11 @@ class WindowPlanner:
 
     def _line(self, squad, i):
         score = self.scores[i]
+        if _planner is not None:
+            xi, cap, _, points, bench = _planner.select(
+                [(p, self.players[p]["pos"], score[p]) for p in squad], True
+            )
+            return tuple(xi), cap, points, bench
         groups = defaultdict(list)
         for p in sorted(squad, key=lambda p: (-score[p], p)):
             groups[self.players[p]["pos"]].append(p)

@@ -1,6 +1,11 @@
 # Share the Python interpreter and OS between the build and runtime environments.
 FROM python:3.15.2-slim-bookworm AS base
 
+FROM rust:1.95-bookworm AS planner
+WORKDIR /native
+COPY native/ ./
+RUN PYO3_NO_PYTHON=1 cargo build --locked --release
+
 # Compile platform-independent CSS natively, including when the Python image is
 # cross-built (the Bun-based standalone compiler does not work under QEMU).
 FROM --platform=$BUILDPLATFORM python:3.15.2-slim-bookworm AS assets
@@ -46,6 +51,8 @@ RUN uv sync --locked --no-dev
 
 # Copy the rest of the app
 COPY . /app
+COPY --from=planner /native/target/release/librivals_planner.so /app/rivals/services/_planner.so
+RUN python -c "from rivals.services import _planner"
 
 # Only the platform-independent stylesheet crosses from the native asset stage.
 COPY --from=assets /app/assets/css/output.css /app/assets/css/output.css

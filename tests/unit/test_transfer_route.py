@@ -141,3 +141,16 @@ def test_invalid_horizon_keeps_route_labels_renderable(manager, api):
     assert "Club 6" in dict(form.fields["in_1"].choices)[18]
     assert not form.is_valid()
     assert "horizon" in form.errors
+
+
+def test_editor_reuses_six_week_report_forecasts(manager, api):
+    from rivals.services.player_forecast import PlayerForecast
+
+    engine = DecisionEngine(manager, api).load()
+    engine.prepare(confirmed(engine, horizon=6))
+    with patch.object(PlayerForecast, "project", side_effect=AssertionError("recomputed")):
+        players = DecisionInputForm(engine=engine).transfer_players
+    assert all(
+        player["points"] == list(engine.projections[player["id"]].values())
+        for player in players
+    )

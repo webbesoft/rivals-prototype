@@ -193,6 +193,11 @@ class FreeHitForm(forms.Form):
         return cleaned
 
 
+class SquadPlayerSelect(forms.Select):
+    # Render the flat player lists without a template include per option.
+    template_name = "rivals/squad_select.html"
+
+
 class DecisionInputForm(PlanningInputForm):
     season = forms.CharField(widget=forms.HiddenInput)
     gameweek = forms.IntegerField(widget=forms.HiddenInput)
@@ -220,7 +225,6 @@ class DecisionInputForm(PlanningInputForm):
         from decimal import Decimal
 
         from rivals.models import MiniLeague, Team
-        from rivals.services.active_player_forecast import build_player_forecast
 
         super().__init__(*args, **kwargs)
         self.engine = engine
@@ -315,6 +319,7 @@ class DecisionInputForm(PlanningInputForm):
             ]
             self.fields[f"owned_{index}"] = forms.TypedChoiceField(
                 choices=sorted(choices, key=lambda item: item[1]),
+                widget=SquadPlayerSelect,
                 coerce=int,
                 label="Player",
             )
@@ -363,14 +368,7 @@ class DecisionInputForm(PlanningInputForm):
         weeks = list(
             range(self.transfer_start_week, min(39, self.transfer_start_week + 6))
         )
-        forecasts = build_player_forecast(
-            engine.players.values(),
-            engine.fixtures,
-            engine.context["scoring_gameweek"],
-            teams=engine.bootstrap.get("teams", []),
-            season=engine.context["season"],
-            decision_gameweek=engine.context["decision_gameweek"],
-        ).project(weeks)
+        _, _, forecasts = engine.forecast_weeks(weeks)
         self.transfer_players: list[TransferPlayer] = sorted(
             [
                 {

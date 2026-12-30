@@ -1,0 +1,3 @@
+<select name="{{ widget.name }}"{% include "django/forms/widgets/attrs.html" %}>
+  {% for group, choices, index in widget.optgroups %}{% for option in choices %}<option value="{{ option.value|stringformat:'s' }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>{% endfor %}{% endfor %}
+</select>

@@ -5,6 +5,7 @@ import itertools
 import json
 import math
 from collections import Counter, defaultdict
+from importlib import import_module
 from typing import TypedDict
 
 from django.core.cache import cache
@@ -23,6 +24,11 @@ from rivals.services.price_change_service import (
     transfer_timing,
 )
 from rivals.services.xi_benchmark import best_projected_xi
+
+try:
+    _planner = import_module("rivals.services._planner")
+except ModuleNotFoundError:
+    _planner = None
 
 POSITIONS = {1: "GKP", 2: "DEF", 3: "MID", 4: "FWD"}
 SQUAD_SHAPE = {1: 2, 2: 5, 3: 5, 4: 3}
@@ -46,6 +52,10 @@ class Differential(TypedDict):
 
 class DecisionUnavailable(ValueError):
     pass
+
+
+class SquadPending(DecisionUnavailable):
+    """The exact squad needed by the planner is being fetched."""
 
 
 def number(value, default=0.0):
@@ -183,6 +193,19 @@ class DecisionEngine:
             self.public_ids = [row.player_fpl_id for row in rows]
         else:
             picks = self.api.fetch_team_picks(self.team.fpl_team_id, source_week)
+            if picks is None:
+                from rivals.models import SquadRefresh, SyncState
+
+                target = SquadRefresh.objects.filter(
+                    team=self.team, season=self.context["season"], gameweek=source_week
+                )
+                if SyncState.objects.filter(
+                    kind="squad",
+                    object_id__in=target.values("pk"),
+                    status__in=("queued", "running"),
+                    lease_until__gt=timezone.now(),
+                ).exists():
+                    raise SquadPending("Waiting for your latest squad from FPL.")
             self.public_entry_history = (picks or {}).get("entry_history", {})
             self.public_ids = [
                 pick["element"] for pick in (picks or {}).get("picks", [])
@@ -338,6 +361,35 @@ class DecisionEngine:
             "rival_id": previous.target_rival_id if previous else None,
         }
 
+    def forecast_weeks(self, weeks):
+        forecast = build_player_forecast(
+            self.players.values(),
+            self.fixtures,
+            self.context["scoring_gameweek"],
+            teams=self.bootstrap.get("teams", []),
+            season=self.context["season"],
+            decision_gameweek=self.context["decision_gameweek"],
+        )
+        source_hash = self.source_fingerprint()
+        projection_key = digest(
+            [
+                source_hash,
+                forecast.cache_identity,
+                self.context["scoring_gameweek"],
+                weeks,
+            ]
+        )
+        projections = cache.get_or_set(
+            f"planner_projections_{projection_key}",
+            lambda: forecast.project(weeks),
+            900,
+        )
+        if projections is None:
+            raise DecisionUnavailable(
+                "Player projections are unavailable. Please try again."
+            )
+        return forecast, source_hash, projections
+
     def prepare(self, inputs):
         self._evaluations = {}
         self._rival_weights = None
@@ -354,33 +406,9 @@ class DecisionEngine:
             )
         )
         self.player_fixtures = {}
-        self.forecast = build_player_forecast(
-            self.players.values(),
-            self.fixtures,
-            self.context["scoring_gameweek"],
-            teams=self.bootstrap.get("teams", []),
-            season=self.context["season"],
-            decision_gameweek=self.context["decision_gameweek"],
+        self.forecast, self.source_hash, self.projections = self.forecast_weeks(
+            self.weeks
         )
-        self.source_hash = self.source_fingerprint()
-        projection_key = digest(
-            [
-                self.source_hash,
-                self.forecast.cache_identity,
-                self.context["scoring_gameweek"],
-                self.weeks,
-            ]
-        )
-        projections = cache.get_or_set(
-            f"planner_projections_{projection_key}",
-            lambda: self.forecast.project(self.weeks),
-            900,
-        )
-        if projections is None:
-            raise DecisionUnavailable(
-                "Player projections are unavailable. Please try again."
-            )
-        self.projections: dict[int, dict[int, float]] = projections
         self.risk = {pid: self.forecast.risk(pid) for pid in self.players}
         for pid, player in self.players.items():
             self.player_fixtures[pid] = [
@@ -449,39 +477,53 @@ class DecisionEngine:
         key = (tuple(sorted(ids)), digest(lineup))
         if key in self._evaluations:
             return self._evaluations[key]
-        groups = {
-            position: [
-                pid for pid in ids if self.players[pid]["element_type"] == position
-            ]
-            for position in POSITIONS
-        }
+        if _planner is None:
+            groups = {
+                position: [
+                    pid for pid in ids if self.players[pid]["element_type"] == position
+                ]
+                for position in POSITIONS
+            }
         total, lineups, weekly_points = 0.0, [], {}
         for week in self.weeks:
-            ordered = {
-                pos: sorted(group, key=lambda pid: (-self.projections[pid][week], pid))
-                for pos, group in groups.items()
-            }
-            best = None
-            for defenders, midfielders, forwards in FORMATIONS:
-                xi = (
-                    ordered[1][:1]
-                    + ordered[2][:defenders]
-                    + ordered[3][:midfielders]
-                    + ordered[4][:forwards]
+            if _planner is not None:
+                xi, captain, vice, points, _ = _planner.select(
+                    [
+                        (p, self.players[p]["element_type"], self.projections[p][week])
+                        for p in ids
+                    ],
+                    False,
                 )
-                captain = max(xi, key=lambda pid: (self.projections[pid][week], -pid))
-                points = (
-                    sum(self.projections[pid][week] for pid in xi)
-                    + self.projections[captain][week]
+            else:
+                ordered = {
+                    pos: sorted(
+                        group, key=lambda pid: (-self.projections[pid][week], pid)
+                    )
+                    for pos, group in groups.items()
+                }
+                best = None
+                for defenders, midfielders, forwards in FORMATIONS:
+                    xi = (
+                        ordered[1][:1]
+                        + ordered[2][:defenders]
+                        + ordered[3][:midfielders]
+                        + ordered[4][:forwards]
+                    )
+                    captain = max(
+                        xi, key=lambda pid: (self.projections[pid][week], -pid)
+                    )
+                    points = (
+                        sum(self.projections[pid][week] for pid in xi)
+                        + self.projections[captain][week]
+                    )
+                    if best is None or points > best[0]:
+                        best = (points, xi, captain)
+                assert best is not None  # FORMATIONS includes every legal formation.
+                points, xi, captain = best
+                vice = max(
+                    (pid for pid in xi if pid != captain),
+                    key=lambda pid: (self.projections[pid][week], -pid),
                 )
-                if best is None or points > best[0]:
-                    best = (points, xi, captain)
-            assert best is not None  # FORMATIONS includes every legal formation.
-            points, xi, captain = best
-            vice = max(
-                (pid for pid in xi if pid != captain),
-                key=lambda pid: (self.projections[pid][week], -pid),
-            )
             if lineup and week == self.weeks[0]:
                 xi = list(lineup["xi"])
                 captain, vice = lineup["captain"], lineup["vice"]
@@ -774,7 +816,7 @@ class DecisionEngine:
                 )
                 if legal_immediate is not None:
                     selected.append(legal_immediate)
-                # A poor opening fixture can keep a later signing off both shortlists.
+                # The top scorers may all belong to clubs already at the limit.
                 affordable = [
                     pid
                     for pid in pool
@@ -785,7 +827,7 @@ class DecisionEngine:
                     )
                 ]
                 if affordable:
-                    for offset in range(1, len(self.weeks)):
+                    for offset in range(len(self.weeks)):
                         remaining = self.weeks[offset:]
                         selected.append(
                             max(

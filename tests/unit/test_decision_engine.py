@@ -2396,3 +2396,36 @@ def test_planner_rejects_unusable_selections_and_explains_missing_forecasts(
         api.fetch_bootstrap_static.return_value = None
         response = client.get(url)
         assert response.status_code == 200 and response.context["error"]
+
+
+def test_shortlist_keeps_best_legal_full_horizon_when_top_club_is_full(manager, api):
+    engine = DecisionEngine(manager, api).load()
+    engine.prepare(confirmed(engine))
+    for pid in (17, 21, 25, 29):
+        engine.players[pid]["team"] = 2  # Selling player 3 frees a slot at club 1.
+        engine.projections[pid] = dict.fromkeys(engine.weeks, 10.0)
+    engine.projections[45] = dict.fromkeys(engine.weeks, 0.0)
+    engine.projections[33] = dict.fromkeys(engine.weeks, 8.0)
+    engine.projections[37] = dict(zip(engine.weeks, [11.0, 1.0, 1.0]))
+    engine.projections[41] = dict(zip(engine.weeks, [1.0, 9.0, 9.0]))
+    choices = engine.options(engine.evaluate(engine.ids))
+    assert any(choice["key"] == "3:33" for choice in choices)
+
+
+def test_workspace_shows_recommendation_before_loading_editor(client, manager, api):
+    client.force_login(manager)
+    url = reverse("rivals:decisions.workspace")
+    api.fetch_bootstrap_static.return_value["elements"][0]["web_name"] = "<Keeper>"
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        with patch("rivals.views.decision_views.DecisionInputForm") as editor:
+            response = client.get(url, HTTP_HX_REQUEST="true")
+            editor.assert_not_called()
+        html = response.content.decode()
+        assert "Suggested plan" in html and "Transfer versus hold" in html
+        assert f'hx-get="{url}?editor=1" hx-trigger="load"' in html
+        assert 'name="owned_14"' not in html
+        controls = client.get(url, {"editor": 1}, HTTP_HX_REQUEST="true")
+        html = controls.content.decode()
+        assert 'name="owned_14"' in html
+        assert 'value="1" selected>&lt;Keeper&gt;' in html
+        assert "<Keeper>" not in html

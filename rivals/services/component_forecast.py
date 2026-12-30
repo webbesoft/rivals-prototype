@@ -35,6 +35,7 @@ class ComponentForecast(PlayerForecast):
         super().__init__(players, fixtures, scoring_gameweek)
         self.season_year = int(season[:4])
         self.teams = {t["id"]: t for t in teams}
+        self._strengths = {}
         self.histories = {
             int(pid): sorted(
                 usable_history(rows),
@@ -111,6 +112,9 @@ class ComponentForecast(PlayerForecast):
         }
 
     def strength(self, team, field):
+        key = (team, field)
+        if key in self._strengths:
+            return self._strengths[key]
         values = [
             number(t.get(field))
             for t in self.teams.values()
@@ -118,7 +122,8 @@ class ComponentForecast(PlayerForecast):
         ]
         average = sum(values) / len(values) if values else 1
         value = number(self.teams.get(team, {}).get(field), average)
-        return max(0.5, min(2, value / average)) if value > 0 else 1
+        self._strengths[key] = max(0.5, min(2, value / average)) if value > 0 else 1
+        return self._strengths[key]
 
     def components(self, pid, week):
         p = self.players[pid]
