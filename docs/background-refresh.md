@@ -57,7 +57,7 @@ Kamal's pre-deploy test hook runs on the machine invoking Kamal and explicitly i
 uv run python manage.py fpl_worker --wait-for-migrations 120
 ```
 
-The job validates resolved production configuration before its two-minute migration wait for standalone starts and rolling restarts. Under the default Kamal workflow, the web process completes migrations before becoming healthy. The post-deploy hook checks the exact deployed job container, with a 60-second bounded wait, and fails if worker health cannot be confirmed. It no longer applies migrations after traffic has switched. See [deployment safeguards](deployment.md) for required production configuration and the complete release gate. For other workflows, apply migrations before starting either process.
+The job validates resolved production configuration before its two-minute migration wait for standalone starts and rolling restarts. Under the default Kamal workflow, the web process completes migrations before becoming healthy. The post-deploy hook checks the exact deployed job container, with a 150-second bounded wait, and fails if worker health cannot be confirmed. It no longer applies migrations after traffic has switched. See [deployment safeguards](deployment.md) for required production configuration and the complete release gate. For other workflows, apply migrations before starting either process.
 
 This epoch changes deployment configuration only. It does not deploy containers or assert that the remote worker is already running. After deployment, verify the running worker:
 

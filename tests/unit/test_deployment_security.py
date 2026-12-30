@@ -161,7 +161,7 @@ def test_post_deploy_checks_new_worker_and_preserves_failure(tmp_path, exit_code
     assert result.returncode == exit_code
     command = log.read_text()
     assert "--reuse --primary --roles job --version release-under-test" in command
-    assert "check_fpl_worker --wait 60" in command
+    assert "check_fpl_worker --wait 150 --local-progress" in command
     assert "migrate" not in command
 
 

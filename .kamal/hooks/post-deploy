@@ -6,8 +6,8 @@ set -euo pipefail
 
 echo "🔧 Running post-deploy tasks..."
 
-# Player refreshes are now recurring background work. Verify that the job role started.
+# Allow two one-minute ticks plus time for the serial worker to finish a job.
 kamal app exec --reuse --primary --roles job --version "${KAMAL_VERSION:?Kamal must provide the deployed version}" \
-    "python manage.py check_fpl_worker --wait 60 --local-progress"
+    "python manage.py check_fpl_worker --wait 150 --local-progress"
 
 echo "✅ Post-deploy tasks completed!"
