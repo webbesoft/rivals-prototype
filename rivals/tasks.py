@@ -7,6 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from rivals.models import MiniLeague, SyncState, Team, TrackedTeam, UserMiniLeague
+from rivals.services.decision_engine import SquadPending
 from rivals.services.fpl_api_service import FplApiService
 from rivals.services.gameweek_context_service import GameweekContextService
 
@@ -23,7 +24,7 @@ def check_refresh_owner(state):
 
 
 @background(schedule=0)
-def refresh_resource(key, generation):
+def refresh_resource(key, generation, squad_waits=0):
     now = timezone.now()
     claimed = SyncState.objects.filter(
         key=key, generation=generation, status="queued"
@@ -40,7 +41,15 @@ def refresh_resource(key, generation):
     if state is None:
         return
     try:
-        payload = ingest(state)
+        continuation = {}
+        try:
+            payload = ingest(state)
+        except SquadPending:
+            # After three short waits, use the normal error backoff for a stalled fetch.
+            if state.kind != "window_plan" or squad_waits >= 3:
+                raise
+            payload = None
+            continuation["squad_waits"] = squad_waits + 1
         if (
             state.kind in ("forecast_study", "rivals_team", "rivals_team_study")
             and payload is not None
@@ -71,7 +80,7 @@ def refresh_resource(key, generation):
                     lease_until=timezone.now() + timezone.timedelta(minutes=15),
                 )
                 if continued:
-                    refresh_resource(key, generation + 1, schedule=5)
+                    refresh_resource(key, generation + 1, schedule=5, **continuation)
             return
     except Exception:
         # A bounded, generic error is sufficient for users; detailed trace stays in logs.
@@ -196,14 +205,9 @@ def ingest(state):
                     return {"captured": False}
         return {}
     if state.kind == "window_plan":
-        from rivals.services.decision_engine import SquadPending
         from rivals.services.window_results import compute_window
 
-        try:
-            return compute_window(state.object_id, lambda: check_refresh_owner(state))
-        except SquadPending:
-            # Let the queued squad job run before resuming this generation's work.
-            return None
+        return compute_window(state.object_id, lambda: check_refresh_owner(state))
     if state.kind == "achievements":
         from rivals.services.achievement_service import evaluate_team
 

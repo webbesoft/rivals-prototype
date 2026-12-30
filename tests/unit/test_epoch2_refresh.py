@@ -607,16 +607,34 @@ def test_dashboard_batches_projection_queries(
     manager, stored_context, league_count, page, visible_count
 ):
     user, rival = manager
+    rival.current_total_points = 540
+    rival.save(update_fields=["current_total_points"])
+    others = [Team.objects.create(fpl_team_id=str(i)) for i in range(201, 206)]
+    # Equal scores use rank (zero sorts as 999), then the standings row's PK.
+    standings = [
+        (rival, 1, 0),
+        (others[0], 2, 495),
+        (others[1], 3, 450),
+        (others[2], 0, 405),
+        (user.team, 0, 405),
+        (others[3], 7, 360),
+        (others[4], 4, 405),
+    ]
     for index in range(league_count):
         league = MiniLeague.objects.create(
             fpl_league_id=str(1000 + index), name=f"League {index:02d}"
         )
         UserMiniLeague.objects.create(user=user, mini_league=league)
-        MiniLeagueTeam.objects.create(
-            mini_league=league, team=user.team, current_rank=2, total_points=400
-        )
-        MiniLeagueTeam.objects.create(
-            mini_league=league, team=rival, current_rank=1, total_points=500
+        MiniLeagueTeam.objects.bulk_create(
+            [
+                MiniLeagueTeam(
+                    mini_league=league,
+                    team=team,
+                    current_rank=rank,
+                    total_points=points,
+                )
+                for team, rank, points in standings
+            ]
         )
     client = Client()
     client.force_login(user)
@@ -631,10 +649,16 @@ def test_dashboard_batches_projection_queries(
         assert response.status_code == 200
         projections = response.context["mini_league_projections"]
         assert len(projections) == visible_count
-        assert all(projection["current_rank"] == 2 for projection in projections)
-        assert all(projection["projected_rank"] == 2 for projection in projections)
-        assert all(projection["total_teams"] == 2 for projection in projections)
-        assert all(row.total_teams == 2 for row in response.context["mini_leagues"])
+        for row, projection in zip(
+            response.context["mini_leagues"], projections, strict=True
+        ):
+            assert row.projection == projection
+            assert row.total_teams == projection["total_teams"] == 7
+            assert projection["current_rank"] == 999
+            assert projection["projected_rank"] == 6
+            # Nine completed weeks projected to 38.
+            assert projection["gap_to_leader"] == 570
+            assert projection["gap_to_podium"] == 190
         # Include joins so a count over all memberships cannot slip back in.
         standings_queries = [
             query["sql"]

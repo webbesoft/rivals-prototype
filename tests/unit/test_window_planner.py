@@ -1993,9 +1993,11 @@ def test_selling_now_is_compared_with_waiting_one_deadline():
     assert wait["total"] < result["paths"][0]["total"]
 
 
-def test_missing_squad_waits_for_refresh_then_publishes(
-    client, manager, api, current_history
+@pytest.mark.parametrize("outcome", ["published", "failed", "stalled"])
+def test_missing_squad_refresh_dependency(
+    client, manager, api, current_history, outcome
 ):
+    from background_task.models import Task
     from django.utils import timezone
 
     from rivals.models import SyncState
@@ -2027,6 +2029,34 @@ def test_missing_squad_waits_for_refresh_then_publishes(
     assert SyncState.objects.filter(kind="squad", status="queued").count() == 1
     assert job.status == "queued" and job.generation == generation + 1
     assert job.failures == 0 and published(manager) is None
+
+    def resume():
+        args, kwargs = (
+            Task.objects.filter(task_name=refresh_resource.name).latest("pk").params()
+        )
+        assert args[:2] == [job.key, job.generation]
+        refresh_resource.now(*args, **kwargs)
+        job.refresh_from_db()
+
+    if outcome == "failed":
+        squad = SyncState.objects.get(kind="squad")
+        with patch(
+            "rivals.services.squad_history_service.SquadHistoryService.load",
+            return_value=([], "unavailable"),
+        ):
+            refresh_resource.now(squad.key, squad.generation)
+        squad.refresh_from_db()
+        assert squad.status == "error" and squad.failures == 1
+        resume()
+    elif outcome == "stalled":
+        for _ in range(3):
+            resume()
+    if outcome != "published":
+        assert job.status == "error" and job.failures == 1
+        assert job.next_attempt_at > timezone.now()
+        assert published(manager) is None
+        return
+
     url = reverse("rivals:decisions.workspace")
     response = client.get(url, HTTP_HX_REQUEST="true")
     assert b"retry=1" in response.content
@@ -2039,7 +2069,6 @@ def test_missing_squad_waits_for_refresh_then_publishes(
     publish_snapshots(
         {"picks:2026/27:101:10": {"picks": [{"element": pid} for pid in range(1, 16)]}}
     )
-    refresh_resource.now(job.key, job.generation)
-    job.refresh_from_db()
+    resume()
     assert job.status == "ok" and published(manager) is not None
     assert client.get(url, {"retry": "1"}, HTTP_HX_REQUEST="true").context["report"]
