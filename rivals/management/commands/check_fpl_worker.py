@@ -10,6 +10,11 @@ from rivals.models import SyncState
 class Command(BaseCommand):
     help = "Check the durable FPL worker heartbeat and overdue refresh leases"
 
+    def get_check_kwargs(self, options):
+        # Django's SQLite JSON probe takes a write lock under BEGIN IMMEDIATE.
+        # Keep static checks here and leave database checks to migrations.
+        return {"databases": []}
+
     def add_arguments(self, parser):
         parser.add_argument(
             "--wait",

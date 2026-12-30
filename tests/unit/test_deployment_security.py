@@ -94,6 +94,30 @@ def test_worker_health_waits_for_heartbeat_without_real_sleep(monkeypatch):
     assert clock[0] == 2
 
 
+@pytest.mark.django_db(transaction=True)
+def test_worker_health_check_needs_no_sqlite_write_lock(monkeypatch):
+    from django.core.management import call_command
+    from django.db import OperationalError, connection
+    from django.utils import timezone
+    from rivals.models import SyncState
+
+    SyncState.objects.create(
+        key="worker", kind="worker", last_success_at=timezone.now()
+    )
+    # A fresh CLI process hasn't cached Django's SQLite JSON probe yet.
+    monkeypatch.delitem(
+        connection.features.__dict__, "supports_json_field", raising=False
+    )
+
+    def busy_writer(execute, sql, params, many, context):
+        if sql == "BEGIN IMMEDIATE":
+            raise OperationalError("database is locked")
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(busy_writer):
+        call_command("check_fpl_worker", skip_checks=False)
+
+
 @pytest.mark.django_db
 def test_worker_health_wait_is_bounded_and_fails_closed(monkeypatch):
     from django.core.management import call_command
