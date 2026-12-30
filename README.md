@@ -21,7 +21,7 @@ Through this app, I can: see who’s around me in my mini leagues, find the pick
 
 Django and SQLite, with [Django Cotton](https://django-cotton.com/) templates and Tailwind CSS compiled using the standalone binary.
 
-Docker builds the Rust lineup scorer for both transfer planners. For local development on macOS or Linux, run `make planner-native` with Rust 1.95 installed and restart the web and worker processes. Rebuild after changing the Rust source. Without the extension, both planners use Python. Run `uv run pytest tests/unit/test_native_planner.py` after building to compare both implementations.
+Docker builds the Rust extension for lineup scoring, live component forecasts, transfer comparisons, six-week search and chip planning. Large markets get an additional search that keeps 60 promising paths per week alongside the usual 20, plus alternatives. For local development on macOS or Linux, run `make planner-native` with Rust 1.95 installed and restart the web and worker processes. Rebuild after changing the Rust source. Without the extension, both planners use Python. Run `uv run pytest tests/unit/test_native_planner.py` after building to compare both implementations.
 
 ## Test coverage
 

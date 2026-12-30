@@ -23,10 +23,13 @@ from rivals.services.price_change_service import (
     price_warning,
     transfer_timing,
 )
+from rivals.services.planner_forecast import project
 from rivals.services.xi_benchmark import best_projected_xi
 
 try:
     _planner = import_module("rivals.services._planner")
+    if not hasattr(_planner, "search"):  # Older lineup-only extension.
+        _planner = None
 except ModuleNotFoundError:
     _planner = None
 
@@ -381,7 +384,7 @@ class DecisionEngine:
         )
         projections = cache.get_or_set(
             f"planner_projections_{projection_key}",
-            lambda: forecast.project(weeks),
+            lambda: project(forecast, weeks, _planner),
             900,
         )
         if projections is None:
@@ -470,7 +473,7 @@ class DecisionEngine:
         cache.set(cache_key, benchmark or False, 900)
         return benchmark
 
-    def evaluate(self, ids, *, lineup=None) -> SquadEvaluation:
+    def evaluate(self, ids, *, lineup=None, scored=None) -> SquadEvaluation:
         # Never apply the manager's XI to a rival, even if they share all 15 players.
         if lineup is None:
             lineup = self.planned_lineup if set(ids) == set(self.ids) else {}
@@ -485,8 +488,10 @@ class DecisionEngine:
                 for position in POSITIONS
             }
         total, lineups, weekly_points = 0.0, [], {}
-        for week in self.weeks:
-            if _planner is not None:
+        for i, week in enumerate(self.weeks):
+            if scored is not None:
+                xi, captain, vice, points, _ = scored[i]
+            elif _planner is not None:
                 xi, captain, vice, points, _ = _planner.select(
                     [
                         (p, self.players[p]["element_type"], self.projections[p][week])
@@ -559,6 +564,7 @@ class DecisionEngine:
         transfer_week=None,
         first_move=None,
         opening_lineup=None,
+        scored=None,
     ):
         if transfer_week is not None and transfer_week not in self.weeks:
             return None
@@ -605,7 +611,7 @@ class DecisionEngine:
                 return None
             if not delay:
                 lineup = opening_lineup
-        projection: SquadEvaluation = self.evaluate(ids, lineup=lineup)
+        projection: SquadEvaluation = self.evaluate(ids, lineup=lineup, scored=scored)
         free = data["free_transfers"]
         purchase_count = len(moves)
         opening_transfers = len(moves)
@@ -761,7 +767,7 @@ class DecisionEngine:
             ]
         return weights
 
-    def options(self, baseline):
+    def _python_options(self, baseline):
         opportunities = []
         owned = set(self.ids)
         club_counts = Counter(self.players[pid]["team"] for pid in owned)
@@ -845,6 +851,34 @@ class DecisionEngine:
         for left, right in itertools.combinations(opportunities, 2):
             if left[0] != right[0] and left[1] != right[1]:
                 choices.append(self.candidate([left, right], baseline))
+        return choices
+
+    def options(self, baseline):
+        if _planner is None:
+            choices = self._python_options(baseline)
+        else:
+            rows = [
+                (
+                    pid,
+                    player["element_type"],
+                    player["team"],
+                    player.get("now_cost") or 0,
+                    player.get("status", "a") in ("a", "d")
+                    and not player.get("removed"),
+                    [self.projections[pid][w] for w in self.weeks],
+                )
+                for pid, player in self.players.items()
+            ]
+            sales = {
+                int(p): int(price) for p, price in self.inputs_used["sales"].items()
+            }
+            candidates = _planner.transfers(
+                rows, self.ids, sales, self.inputs_used["bank"], len(self.weeks)
+            )
+            choices = [
+                self.candidate(moves, baseline, scored=lines)
+                for moves, lines in candidates
+            ]
         choices = [choice for choice in choices if choice is not None]
         choices.sort(
             key=lambda choice: (

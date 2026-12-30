@@ -12,6 +12,7 @@ from .window_planner import (
     FREE_HIT,
     VERSION,
     WindowPlanner,
+    _planner,
     window_sale_prices,
 )
 
@@ -270,6 +271,11 @@ def compute_paths(frame, pin, *, published_hold=None):
     quick = WindowPlanner(frame, confirmed_only=not pin)
     deep = WindowPlanner(frame, deep=True, confirmed_only=not pin)
     reports = [quick.report(pin), deep.report(pin)]
+    if _planner is not None and len(frame["players"]) > 19:
+        # Wider pruning can lose a good early move, so keep both searches.
+        wide = WindowPlanner(frame, deep=True, confirmed_only=not pin)
+        wide.width = 60
+        reports.append(wide.report(pin))
     dates = [
         (chip, week, start, end)
         for chip, start, end in frame["chips"]

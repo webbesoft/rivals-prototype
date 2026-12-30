@@ -232,6 +232,31 @@ class WindowPlanner:
             ]
         # An unknown selling price reserves a squad place, including on the bench.
         required = self.unknown_sales
+        penalties = (
+            (0, 0.025, 0.05, 0.08, 0.11, 0.16, 0.24, 0.4)
+            if self.deep
+            else (0, 0.04, 0.09, 0.17, 0.4)
+        )
+        if _planner is not None:
+            return [
+                tuple(ids)
+                for ids in _planner.free_hit_squads(
+                    [
+                        (
+                            p,
+                            k,
+                            self.players[p]["club"],
+                            self.price[p],
+                            self.scores[i][p],
+                        )
+                        for k, group in by_pos.items()
+                        for p in group
+                    ],
+                    list(required),
+                    penalties,
+                    FORMATIONS,
+                )
+            ]
         required_clubs = Counter(self.players[p]["club"] for p in required)
         if any(count > 3 for count in required_clubs.values()):
             return []
@@ -239,11 +264,7 @@ class WindowPlanner:
         open_slots.subtract(self.players[p]["pos"] for p in required)
         found = set()
         # Vary the price penalty to build affordable XIs, then buy a legal bench.
-        for penalty in (
-            (0, 0.025, 0.05, 0.08, 0.11, 0.16, 0.24, 0.4)
-            if self.deep
-            else (0, 0.04, 0.09, 0.17, 0.4)
-        ):
+        for penalty in penalties:
             order = {
                 k: sorted(
                     pool,
@@ -700,6 +721,63 @@ class WindowPlanner:
                 weights[p] -= self.scores[i][p]
         return sqrt(sum((v * self.players[p]["risk"]) ** 2 for p, v in weights.items()))
 
+    def _native_search(self, pin, hold):
+        assert _planner is not None
+        lineup = self.frame["lineup"]
+        rows = [
+            (pid, p["pos"], p["club"], p["price"], p["buy"], p["scores"])
+            for pid, p in self.players.items()
+        ]
+        routes = _planner.search(
+            self,
+            rows,
+            (self.root.squad, list(self.root.discounts), self.root.bank, self.root.ft),
+            [tuple(chip) for chip in self.chips],
+            self.frame["last_fh"],
+            (lineup["xi"], lineup["captain"]) if lineup else None,
+            [xi + (cap,) for xi, cap, *_ in self.reference],
+            {pid: p["risk"] for pid, p in self.players.items()},
+            {
+                pid: (
+                    list(map(len, p["fixtures"]))
+                    if "fixtures" in p
+                    else [0] * len(self.weeks)
+                )
+                for pid, p in self.players.items()
+            },
+            (BENCH_BOOST_THRESHOLD, FREE_HIT_GAIN_THRESHOLD),
+            {
+                "week": 0 if pin.get("week") == "all" else pin.get("week", 0),
+                "action": pin.get("move", ""),
+                "chip": pin.get("chip", ""),
+                "incoming": pin.get("in"),
+                "outgoing": pin.get("out"),
+                "fixed": (
+                    [tuple(m) for m in pin["fixed_moves"]]
+                    if "fixed_moves" in pin
+                    else None
+                ),
+            },
+            hold,
+        )
+        # Materialise only the survivors through the same rules as saved routes.
+        paths = []
+        for route in routes:
+            path = self.root
+            for i, (moves, chip, temporary) in enumerate(route):
+                path = next(
+                    self.extend(
+                        path,
+                        i,
+                        {"chip": chip or "none"},
+                        hold,
+                        tuple(moves),
+                        tuple(temporary) if temporary else None,
+                    )
+                )
+            paths.append(path)
+        return paths
+
     def search(self, pin=None, *, hold=False, exhaustive=False, start=None):
         pin = pin or {}
         self.fh_ceiling = [0.0] * len(self.weeks)
@@ -710,6 +788,13 @@ class WindowPlanner:
                 )
                 if ids is not None:
                     self.fh_ceiling[i] = self.line(ids, i)[2]
+        if (
+            _planner is not None
+            and type(self) is WindowPlanner
+            and not exhaustive
+            and start is None
+        ):
+            return self._native_search(pin, hold)
         paths = [start or self.root]
         for i in range(len(paths[0].rows), len(self.weeks)):
             w = self.weeks[i]

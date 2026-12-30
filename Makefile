@@ -30,7 +30,12 @@ coverage-js:
 		--test-coverage-lines=100 --test-coverage-functions=100 --test-coverage-branches=99 \
 		tests/js/*.test.cjs
 
+# SDK 27 can produce a misaligned LINKEDIT string pool when Python loads the dylib.
+ifneq ($(wildcard /Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk),)
+planner-native: export SDKROOT ?= /Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+endif
 .PHONY: planner-native
 planner-native:
 	cargo build --release --locked --manifest-path native/Cargo.toml
-	cp native/target/release/librivals_planner.$$(if [ "$$(uname)" = Darwin ]; then echo dylib; else echo so; fi) rivals/services/_planner.so
+	cp native/target/release/librivals_planner.$$(if [ "$$(uname)" = Darwin ]; then echo dylib; else echo so; fi) rivals/services/_planner.so.tmp
+	mv rivals/services/_planner.so.tmp rivals/services/_planner.so

@@ -1,3 +1,7 @@
+mod forecast;
+mod free_hit;
+mod market;
+mod window;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -102,5 +106,9 @@ fn select(squad: Vec<Player>, ahead: bool) -> PyResult<Selection> {
 
 #[pymodule]
 fn _planner(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(forecast::project, m)?)?;
+    m.add_function(wrap_pyfunction!(free_hit::free_hit_squads, m)?)?;
+    m.add_function(wrap_pyfunction!(window::search, m)?)?;
+    m.add_function(wrap_pyfunction!(market::transfers, m)?)?;
     m.add_function(wrap_pyfunction!(select, m)?)
 }
