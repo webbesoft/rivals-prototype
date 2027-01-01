@@ -25,8 +25,8 @@ fn points(players: impl Iterator<Item = f64>) -> f64 {
 
 #[pyfunction]
 fn select(squad: Vec<Player>, ahead: bool) -> PyResult<Selection> {
-    let mut groups = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    let mut order: Vec<_> = (0..squad.len()).collect();
+    let mut groups = [[0; 5]; 4];
+    let mut counts = [0; 4];
     let invalid = || PyValueError::new_err("Invalid planner squad");
     if squad.len() != 15
         || squad
@@ -35,6 +35,7 @@ fn select(squad: Vec<Player>, ahead: bool) -> PyResult<Selection> {
     {
         return Err(invalid());
     }
+    let mut order: [usize; 15] = std::array::from_fn(|i| i);
     order.sort_unstable_by(|&a, &b| {
         squad[b]
             .2
@@ -43,9 +44,11 @@ fn select(squad: Vec<Player>, ahead: bool) -> PyResult<Selection> {
             .then(squad[a].0.cmp(&squad[b].0))
     });
     for &i in &order {
-        groups[squad[i].1 - 1].push(i);
+        let pos = squad[i].1 - 1;
+        *groups[pos].get_mut(counts[pos]).ok_or_else(invalid)? = i;
+        counts[pos] += 1;
     }
-    if groups.each_ref().map(Vec::len) != [2, 5, 5, 3] {
+    if counts != [2, 5, 5, 3] {
         return Err(invalid());
     }
 

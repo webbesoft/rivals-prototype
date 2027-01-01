@@ -90,25 +90,36 @@ pub fn transfers(
                 pools[player.pos - 1].push(p);
             }
         }
-        let mut opportunities = Vec::new();
-        let sale = |p: &Id| sales.get(p).copied().unwrap_or(players[p].price);
-        for &out in &ids {
-            let mut pool = pools[players[&out].pos - 1].clone();
+        let mut immediate = pools.clone();
+        for pool in &mut pools {
             pool.sort_by(|a, b| totals[b].total_cmp(&totals[a]).then(a.cmp(b)));
-            let mut selected: Vec<_> = pool.iter().take(4).copied().collect();
-            let mut immediate = pool.clone();
-            immediate.sort_by(|a, b| {
+        }
+        for pool in &mut immediate {
+            pool.sort_by(|a, b| {
                 players[b].scores[0]
                     .total_cmp(&players[a].scores[0])
                     .then(a.cmp(b))
             });
+        }
+        let cheapest = pools
+            .each_ref()
+            .map(|pool| pool.iter().min_by_key(|p| players[p].price).copied());
+        let mut opportunities = Vec::new();
+        let sale = |p: &Id| sales.get(p).copied().unwrap_or(players[p].price);
+        for &out in &ids {
+            let pos = players[&out].pos - 1;
+            let pool = &pools[pos];
+            let immediate = &immediate[pos];
+            let mut selected: Vec<_> = pool.iter().take(4).copied().collect();
             selected.extend(immediate.iter().take(2));
-            if let Some(&cheap) = pool.iter().min_by_key(|p| players[p].price) {
-                selected.push(cheap);
-            }
+            selected.extend(cheapest[pos]);
             if let Some(bank) = bank {
                 let ceiling = bank + sale(&out);
-                pool.retain(|p| players[p].price <= ceiling);
+                let mut pool: Vec<_> = pool
+                    .iter()
+                    .copied()
+                    .filter(|p| players[p].price <= ceiling)
+                    .collect();
                 selected.extend(pool.iter().take(2));
                 if let Some(&p) = immediate.iter().find(|&&p| {
                     if players[&p].price > ceiling {

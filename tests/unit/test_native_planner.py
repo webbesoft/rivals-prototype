@@ -51,6 +51,11 @@ def test_native_lineups_match_python(monkeypatch, manager, api, club_change):
                 assert python[3] == expected_bench
 
 
+def test_native_lineup_rejects_overfilled_position():
+    with pytest.raises(ValueError, match="Invalid planner squad"):
+        native.select([(pid, 2, 1.0) for pid in range(15)], True)
+
+
 def test_native_transfer_rankings(monkeypatch, manager, api):
     engine = decision_engine.DecisionEngine(manager, api).load()
     engine.prepare(confirmed(engine, horizon=6))

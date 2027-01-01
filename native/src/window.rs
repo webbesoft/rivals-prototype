@@ -58,7 +58,6 @@ struct Step {
     decision: Decision,
     scoring: Vec<Id>,
 }
-#[derive(Clone)]
 struct Path {
     state: State,
     steps: Vec<Arc<Step>>,
@@ -86,7 +85,7 @@ struct Search {
     thresholds: (f64, f64),
     solver: Py<PyAny>,
     temporary: HashMap<(usize, Vec<Id>), Squads>,
-    lines: HashMap<(Vec<Id>, usize), Arc<Line>>,
+    lines: HashMap<([Id; 15], usize), Arc<Line>>,
 }
 impl Search {
     fn price(&self, state: &State, p: Id) -> i64 {
@@ -161,7 +160,7 @@ impl Search {
             moves
         } else {
             singles.truncate(pair_limit);
-            moves.sort_by_key(|&(a, b)| self.players[&b].price - self.price(state, a));
+            moves.sort_by_cached_key(|&(a, b)| self.players[&b].price - self.price(state, a));
             for m in pinned
                 .into_iter()
                 .chain(moves.into_iter().take(cheap_limit))
@@ -210,11 +209,16 @@ impl Search {
             bank,
             squad,
             discounts,
-            ..state.clone()
+            ft: state.ft,
+            used: state.used,
+            free_hit: state.free_hit,
+            first: state.first.clone(),
         })
     }
     fn lineup(&mut self, ids: &[Id], i: usize) -> PyResult<Arc<Line>> {
-        let key = (ids.to_vec(), i);
+        let squad = <[Id; 15]>::try_from(ids)
+            .map_err(|_| PyValueError::new_err("Invalid planner squad"))?;
+        let key = (squad, i);
         if let Some(found) = self.lines.get(&key) {
             return Ok(found.clone());
         }
@@ -267,7 +271,8 @@ impl Search {
         if !self
             .cfg
             .reserved
-            .contains(&(chip.to_string(), self.cfg.weeks[i]))
+            .iter()
+            .any(|(name, week)| *week == self.cfg.weeks[i] && name == chip)
         {
             return Ok(true);
         }
@@ -376,7 +381,7 @@ impl Search {
         let mut best = None;
         let mut score = f64::NEG_INFINITY;
         if state.bank >= 0 && legal(&self.players, &state.squad) {
-            best = Some(state.squad.clone());
+            best = Some(&state.squad);
             score = self.lineup(&state.squad, i)?.score;
         }
         let mut affordable = false;
@@ -388,11 +393,11 @@ impl Search {
             let value = self.lineup(ids, i)?.score;
             if value > score {
                 score = value;
-                best = Some(ids.clone());
+                best = Some(ids);
             }
         }
         if affordable {
-            return Ok(best);
+            return Ok(best.cloned());
         }
         // The original club-by-club feasibility solver handles shortlist misses.
         Python::attach(|py| {
@@ -542,15 +547,17 @@ impl Search {
         }];
         for i in 0..self.cfg.weeks.len() {
             // Stable insertion order determines the winner of exact ties.
-            let mut index = HashMap::new();
+            let mut index: HashMap<State, usize> = HashMap::new();
             let mut ranked: Vec<Path> = Vec::new();
             for path in &paths {
                 for choice in self.expand(path, i, &pin, hold)? {
-                    let k = *index.entry(choice.state.clone()).or_insert(ranked.len());
-                    if k == ranked.len() {
+                    if let Some(&k) = index.get(&choice.state) {
+                        if choice.total > ranked[k].total {
+                            ranked[k] = choice;
+                        }
+                    } else {
+                        index.insert(choice.state.clone(), ranked.len());
                         ranked.push(choice);
-                    } else if choice.total > ranked[k].total {
-                        ranked[k] = choice;
                     }
                 }
             }
@@ -597,7 +604,11 @@ impl Search {
             if !keep.contains(&chase.0) {
                 keep.push(chase.0);
             }
-            paths = keep.into_iter().map(|k| ranked[k].clone()).collect();
+            let mut ranked: Vec<_> = ranked.into_iter().map(Some).collect();
+            paths = keep
+                .into_iter()
+                .map(|k| ranked[k].take().expect("unique path index"))
+                .collect();
         }
         Ok(paths
             .into_iter()
