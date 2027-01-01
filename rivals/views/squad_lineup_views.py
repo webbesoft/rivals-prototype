@@ -17,6 +17,7 @@ from rivals.models import TeamPlanningInput
 from rivals.services.decision_engine import DecisionEngine, digest
 from rivals.services.planner_presentation import planner_pitch_weeks
 from rivals.services.saved_window import revise_window_xi, save_path, selected_decision
+from rivals.services.window_planner import FREE_HIT
 from .decision_views import (
     outlook_context,
     save_base_lineup,
@@ -51,6 +52,17 @@ def pitch_context(engine):
         "window_pitch": bool(active),
         "decision_deadline": parse_datetime(report["deadline"]),
     }
+    if active and active.snapshot.get("window") and row and row["chip"] != FREE_HIT:
+        outgoing = {move["out"] for move in row["moves"]}
+        incoming = {move["in"] for move in row["moves"]}
+        if set(row["ids"]) != (set(engine.ids) - outgoing) | incoming:
+            context.update(
+                planner_weeks=planner_pitch_weeks(report)[:1],
+                active_week=None,
+                window_pitch=False,
+                route_warning="Showing your current squad. Review your saved plan because it no longer matches your players.",
+            )
+            return context
     if not weeks or (active and (outlook.get("route_warning") or not row)):
         return context
     line = row or report["baseline"]["lineups"][0]

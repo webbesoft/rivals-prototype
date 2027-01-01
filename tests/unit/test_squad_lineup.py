@@ -298,3 +298,36 @@ def test_changing_chip_availability_reprices_hold_and_protects_an_invalid_plan(
         record.snapshot["window"]["rows"][0]["chip"] = BOOST
         with pytest.raises(ValueError, match="no longer fit"):
             revise_window_xi(engine, record, frame["ids"], planned())
+
+
+@pytest.mark.parametrize("refreshed", [False, True])
+def test_next_xi_ignores_stale_players_from_an_old_plan(
+    client, manager, api, current_history, refreshed
+):
+    login(client, manager)
+    with patch("rivals.services.decision_engine.FplApiService", return_value=api):
+        engine = DecisionEngine(manager).load()
+        frame = freeze_window(engine)
+        frame["ids"] = [18 if p == 8 else p for p in frame["ids"]]
+        solver = WindowPlanner(frame)
+        hold = solver.search(hold=True)[0]
+        rows = solver.describe(hold, hold)["rows"]
+        previous = [17 if p == 3 else p for p in rows[0]["ids"]]
+        rows.insert(0, {**rows[0], "gameweek": 10, "ids": previous})
+        rows[1]["moves"] = [{"out": 17, "in": 3}]
+        DecisionRecord.objects.create(
+            user=manager,
+            team=manager.team,
+            season="2026/27",
+            gameweek=10,
+            snapshot={"window": {"rows": rows}},
+        )
+        if refreshed:
+            assert compute_window(manager.pk, lambda: None)
+        response = client.get(reverse("rivals:teams.next_xi"), HTTP_HX_REQUEST="true")
+        assert b"squad-plan-source" not in response.content
+        pitch = response.context["planner_weeks"][0]
+        players = [p for row in pitch["rows"] for p in row["players"]] + pitch["bench"]
+        assert {p["id"] for p in players} == set(engine.public_ids)
+        assert b"Review transfers" in response.content
+        assert b"data-lineup-select" not in response.content
